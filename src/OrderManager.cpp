@@ -2,27 +2,17 @@
 #include <cmath>
 #include <cstdio>
 #include <utility>
-
-namespace {
-std::tm toLocal(std::time_t t) {
-    std::tm tm{};
-#ifdef _WIN32
-    localtime_s(&tm, &t);
-#else
-    localtime_r(&t, &tm);
-#endif
-    return tm;
-}
-}
+#include "OrderTime.h"
 
 OrderManager::OrderManager(const IProductCatalog& catalog, OrderIdGenerator idGenerator, Clock clock)
     : catalog_(catalog), idGenerator_(std::move(idGenerator)), clock_(std::move(clock)) {}
 
 OrderResult OrderManager::createOrder(const std::string& customerName, const std::string& customerContact) {
+    if (isEditing()) return OrderResult::OrderAlreadyActive;
     // An untouched empty order may be replaced; one with items must be dealt with first.
     if (current_ && !current_->getItems().empty()) return OrderResult::OrderAlreadyActive;
 
-    std::tm tm = toLocal(clock_());
+    std::tm tm = localTime(clock_());
     char date[48], time[48];
     std::snprintf(date, sizeof date, "%02d-%02d-%04d", tm.tm_mday, tm.tm_mon + 1, tm.tm_year + 1900);
     std::snprintf(time, sizeof time, "%02d:%02d:%02d", tm.tm_hour, tm.tm_min, tm.tm_sec);
@@ -39,6 +29,11 @@ OrderResult OrderManager::validateQuantity(const ProductInfo& product, double qu
     return OrderResult::Success;
 }
 
+double OrderManager::alreadyDeducted(int productId) const {
+    if (!editOriginal_ || editOriginal_->getOrderStatus() != OrderStatus::Paid) return 0.0;
+    return editOriginal_->getItemQuantity(productId);
+}
+
 OrderResult OrderManager::addProductToOrder(const std::string& barcode, double quantity) {
     if (!hasActiveOrder()) return OrderResult::NoActiveOrder;
     if (!current_->isEditable()) return OrderResult::OrderNotEditable;
@@ -49,8 +44,10 @@ OrderResult OrderManager::addProductToOrder(const std::string& barcode, double q
     OrderResult valid = validateQuantity(*product, quantity);
     if (valid != OrderResult::Success) return valid;
 
+    // Only the part not already deducted for this (paid) order needs to be in stock.
     double combined = current_->getItemQuantity(product->id) + quantity;
-    if (!catalog_.checkStock(product->barcode, combined)) return OrderResult::InsufficientStock;
+    double needed = combined - alreadyDeducted(product->id);
+    if (needed > 1e-9 && !catalog_.checkStock(product->barcode, needed)) return OrderResult::InsufficientStock;
 
     current_->addItem(OrderItem(product->id, product->barcode, quantity));
     return OrderResult::Success;
@@ -75,7 +72,8 @@ OrderResult OrderManager::updateProductQuantity(const std::string& barcode, doub
 
     OrderResult valid = validateQuantity(*product, quantity);
     if (valid != OrderResult::Success) return valid;
-    if (!catalog_.checkStock(product->barcode, quantity)) return OrderResult::InsufficientStock;
+    double needed = quantity - alreadyDeducted(product->id);
+    if (needed > 1e-9 && !catalog_.checkStock(product->barcode, needed)) return OrderResult::InsufficientStock;
 
     current_->updateItemQuantity(product->id, quantity);
     return OrderResult::Success;
@@ -91,6 +89,7 @@ double OrderManager::calculateOrderSubtotal() const {
 }
 
 OrderResult OrderManager::placeOrder() {
+    if (isEditing()) return OrderResult::EditSessionActive;
     if (!hasActiveOrder()) return OrderResult::NoActiveOrder;
     if (!current_->isEditable()) return OrderResult::OrderNotEditable;
     if (current_->getItems().empty()) return OrderResult::EmptyOrder;
@@ -99,7 +98,8 @@ OrderResult OrderManager::placeOrder() {
 }
 
 std::optional<Order> OrderManager::completePayment(double amount, PaymentMode mode, const std::string& merchant) {
-    if (!current_ || !current_->isLocked()) return std::nullopt;   // must be placed first
+    if (isEditing() || !current_ || !current_->isLocked()) return std::nullopt;   // must be placed first
+
     current_->setPayment(amount, mode, merchant);
     current_->setOrderStatus(OrderStatus::Paid);
     Order done = std::move(*current_);
@@ -108,6 +108,7 @@ std::optional<Order> OrderManager::completePayment(double amount, PaymentMode mo
 }
 
 OrderResult OrderManager::holdOrder() {
+    if (isEditing()) return OrderResult::EditSessionActive;
     if (!hasActiveOrder()) return OrderResult::NoActiveOrder;
     if (!current_->isEditable()) return OrderResult::OrderNotEditable;
     if (current_->getItems().empty()) return OrderResult::EmptyOrder;
@@ -120,6 +121,7 @@ OrderResult OrderManager::holdOrder() {
 }
 
 OrderResult OrderManager::resumeOrder(const std::string& orderId) {
+    if (isEditing()) return OrderResult::EditSessionActive;
     auto it = held_.find(orderId);
     if (it == held_.end()) return OrderResult::HeldOrderNotFound;
     if (current_ && !current_->getItems().empty()) return OrderResult::OrderAlreadyActive;
@@ -145,7 +147,51 @@ bool OrderManager::restoreHeldOrder(const Order& order) {
 }
 
 OrderResult OrderManager::cancelOrder() {
+    if (isEditing()) return abortEdit();
     if (!hasActiveOrder()) return OrderResult::NoActiveOrder;
     current_.reset();
+    return OrderResult::Success;
+}
+
+// ---------------------------------------------------------------------------
+// Edit session
+// ---------------------------------------------------------------------------
+OrderResult OrderManager::beginEdit(const Order& order) {
+    if (isEditing()) return OrderResult::EditSessionActive;
+    if (current_ && !current_->getItems().empty()) return OrderResult::OrderAlreadyActive;
+    if (order.getOrderId().empty()) return OrderResult::OrderNotFound;
+
+    editOriginal_ = order;
+    Order working = order;
+    working.setOrderStatus(OrderStatus::InProgress);   // lets the normal add/remove/update work
+    working.unlock();
+    current_ = std::move(working);
+    held_.erase(order.getOrderId());                   // it is being edited, not waiting on hold
+    idGenerator_.registerExistingId(order.getOrderId());
+    return OrderResult::Success;
+}
+
+std::optional<Order> OrderManager::getEditedOrder() const {
+    if (!editOriginal_ || !current_) return std::nullopt;
+    Order edited = *current_;
+    edited.setOrderStatus(editOriginal_->getOrderStatus());
+    edited.unlock();
+    return edited;
+}
+
+OrderResult OrderManager::finishEdit() {
+    auto edited = getEditedOrder();
+    if (!edited) return OrderResult::NoEditSession;
+    if (edited->getOrderStatus() == OrderStatus::OnHold) restoreHeldOrder(*edited);   // back on the hold list
+    current_.reset();
+    editOriginal_.reset();
+    return OrderResult::Success;
+}
+
+OrderResult OrderManager::abortEdit() {
+    if (!editOriginal_) return OrderResult::NoEditSession;
+    if (editOriginal_->getOrderStatus() == OrderStatus::OnHold) restoreHeldOrder(*editOriginal_);
+    current_.reset();
+    editOriginal_.reset();
     return OrderResult::Success;
 }

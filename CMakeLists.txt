@@ -25,6 +25,9 @@ target_include_directories(ProductModule PUBLIC ${CMAKE_SOURCE_DIR}/src)
 # ---------------------------------------------------------------------------
 add_library(OrderModule STATIC
     src/IProductCatalog.h
+    src/IStockAdjuster.h
+    src/IOrderRepository.h
+    src/OrderTime.h
     src/OrderTypes.h
     src/OrderResult.h
     src/OrderItem.h
@@ -33,15 +36,24 @@ add_library(OrderModule STATIC
     src/Order.cpp
     src/OrderIdGenerator.h
     src/OrderIdGenerator.cpp
+    src/OrderStockService.h
+    src/OrderStockService.cpp
+    src/EditApproval.h
+    src/EditApproval.cpp
+    src/OrderEditPolicy.h
+    src/OrderEditPolicy.cpp
     src/OrderManager.h
     src/OrderManager.cpp
+    src/OrderEditService.h
+    src/OrderEditService.cpp
 )
 target_include_directories(OrderModule PUBLIC ${CMAKE_SOURCE_DIR}/src)
 
-# Adapter that connects the two modules (ProductManager -> IProductCatalog)
+# Adapter that connects the two modules (ProductManager -> IProductCatalog / IStockAdjuster)
 add_library(OrderProductAdapter STATIC
     src/ProductManagerCatalog.h
     src/ProductManagerCatalog.cpp
+    src/ProductManagerStock.h
 )
 target_link_libraries(OrderProductAdapter PUBLIC OrderModule ProductModule)
 
@@ -60,6 +72,16 @@ add_library(BillingModule STATIC
 )
 target_include_directories(BillingModule PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(BillingModule PUBLIC ProductModule OrderModule)
+
+# Adapter that connects the order module to the order files (OrderFileHandler -> IOrderRepository)
+# and keeps edit-approval requests in EditApproval.txt
+add_library(OrderStorageAdapter STATIC
+    src/OrderFileRepository.h
+    src/OrderFileRepository.cpp
+    src/EditApprovalFileStore.h
+    src/EditApprovalFileStore.cpp
+)
+target_link_libraries(OrderStorageAdapter PUBLIC OrderModule BillingModule)
 
 # Locate Product.txt whether it sits in Product_module/ or at the repo root
 if(EXISTS "${CMAKE_SOURCE_DIR}/Product_module/Product.txt")
@@ -120,6 +142,7 @@ target_link_libraries(BarcodeReader PRIVATE
     OrderModule
     OrderProductAdapter
     BillingModule
+    OrderStorageAdapter
 )
 copy_product_data(BarcodeReader)
 
@@ -145,6 +168,17 @@ file(MAKE_DIRECTORY "${ORDER_INTEGRATION_TEST_DIR}")
 configure_file("${PRODUCT_DATA_FILE}" "${ORDER_INTEGRATION_TEST_DIR}/Product.txt" COPYONLY)
 add_test(NAME OrderIntegrationTest COMMAND OrderIntegrationTest
          WORKING_DIRECTORY "${ORDER_INTEGRATION_TEST_DIR}")
+
+# Increment 3: editing existing orders (in-memory fakes, no files)
+add_executable(OrderEditTest tests/OrderEditTest.cpp)
+target_link_libraries(OrderEditTest PRIVATE OrderModule)
+add_test(NAME OrderEditTest COMMAND OrderEditTest)
+
+# Increment 3: editing with the real Order/Product/Approval files (creates and removes temp files)
+add_executable(OrderEditStorageTest tests/OrderEditStorageTest.cpp)
+target_link_libraries(OrderEditStorageTest PRIVATE OrderStorageAdapter OrderProductAdapter)
+add_test(NAME OrderEditStorageTest COMMAND OrderEditStorageTest
+         WORKING_DIRECTORY $<TARGET_FILE_DIR:OrderEditStorageTest>)
 
 add_executable(BillingTest tests/BillingTest.cpp)
 target_link_libraries(BillingTest PRIVATE BillingModule OrderProductAdapter)

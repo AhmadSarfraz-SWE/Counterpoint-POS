@@ -41,3 +41,26 @@ inline bool paymentModeFromString(const std::string& text, PaymentMode& out) {
     if (text == "wallet") { out = PaymentMode::Wallet; return true; }
     return false;
 }
+
+// Who is performing an action. The GUI maps its logged-in user to this.
+enum class UserRole { Cashier, Manager };
+
+// Manager approval for editing a paid order.
+enum class ApprovalState { None, Pending, Approved, Rejected };
+
+inline std::string toString(ApprovalState s) {
+    switch (s) {
+        case ApprovalState::Pending:  return "pending";
+        case ApprovalState::Approved: return "approved";
+        case ApprovalState::Rejected: return "rejected";
+        case ApprovalState::None:     break;
+    }
+    return "none";
+}
+
+inline bool approvalStateFromString(const std::string& text, ApprovalState& out) {
+    if (text == "pending")  { out = ApprovalState::Pending;  return true; }
+    if (text == "approved") { out = ApprovalState::Approved; return true; }
+    if (text == "rejected") { out = ApprovalState::Rejected; return true; }
+    return false;
+}
