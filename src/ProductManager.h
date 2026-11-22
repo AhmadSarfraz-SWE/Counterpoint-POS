@@ -41,6 +41,8 @@ public:
     bool setStock(const std::string& barcode, double newQuantity, std::string& errorMessage);
     std::vector<Product> getLowStockProducts(double threshold = 10) const;
 
+    const std::string& getProductFilePath() const { return handler.filePath(); }
+
 private:
     ProductFileHandler handler;
     std::vector<Product> products;
