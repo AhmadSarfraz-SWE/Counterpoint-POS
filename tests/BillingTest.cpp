@@ -20,12 +20,24 @@ int main() {
     filesystem::remove("Test_Bill.txt");
 
     ProductFileHandler prodFile("Test_Products.txt");
-    vector<Product> initialProducts = {
-        Product(1, "123456", "RICE5KG", "Basmati Rice 5kg", "count", 1850.0, 120.0, 50.0, 40.0, "barcodes/123456.png"),
-        Product(2, "234567", "MILK1L", "Olpers Milk", "count", 310.0, 15.0, 10.0, 100.0, "barcodes/234567.png"),
-        Product(3, "345678", "SUGAR", "Loose Sugar", "weight", 180.0, 0.0, 5.0, 25.5, "barcodes/345678.png")
+    std::vector<Product> products = {
+        Product(1, "123456", "12", "RICE5KG",
+                "Basmati Rice 5kg", "count",
+                1850.0, 120.0, 50.0, 40.0,
+                "barcodes/123456.png"),
+
+        Product(2, "234567", "23", "MILK1L",
+                "Olpers Milk", "count",
+                310.0, 15.0, 10.0, 100.0,
+                "barcodes/234567.png"),
+
+        Product(3, "345678", "34", "SUGAR",
+                "Loose Sugar", "weight",
+                180.0, 0.0, 5.0, 25.5,
+                "barcodes/345678.png")
     };
-    assert(prodFile.saveProducts(initialProducts));
+
+    assert(prodFile.saveProducts(products));
 
     ProductManager productManager(prodFile);
     assert(productManager.loadProducts());

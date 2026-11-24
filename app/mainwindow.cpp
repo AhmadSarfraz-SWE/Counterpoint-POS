@@ -1,5 +1,8 @@
 #include "mainwindow.h"
+#include "logindialog.h"
+#include "credentialstore.h"
 
+#include <QStackedWidget>
 #include "generatetab.h"
 #include "readtab.h"
 #include "postab.h"
@@ -25,13 +28,17 @@
 #include <QStringList>
 
 #include <fstream>
-
-MainWindow::MainWindow(QWidget *parent)
+MainWindow::MainWindow(CredentialStore &credentialStore, QWidget *parent)
     : QMainWindow(parent)
 {
     setWindowTitle("Counterpoint | Retail POS");
     setMinimumSize(980, 640);
     resize(1380, 900);
+    // The login page and the existing workspace share one application window.
+    mainStack = new QStackedWidget(this);
+
+    loginPage = new LoginDialog(credentialStore, mainStack);
+    mainStack->addWidget(loginPage);
 
     const QString dataDirectory = QCoreApplication::applicationDirPath();
     QDir dataDir(dataDirectory);
@@ -68,7 +75,7 @@ MainWindow::MainWindow(QWidget *parent)
     billingManager_ = std::make_unique<BillingManager>(
         *productManager_, *orderManager_, *orderFileHandler_, *billFileHandler_);
 
-    auto *shell = new QWidget(this);
+   auto *shell = new QWidget(mainStack);
     auto *shellLayout = new QHBoxLayout(shell);
     shellLayout->setContentsMargins(0, 0, 0, 0);
     shellLayout->setSpacing(0);
@@ -153,9 +160,19 @@ MainWindow::MainWindow(QWidget *parent)
     connect(posTab, &PosTab::cameraScanRequested, this, [this] {
         readTab->startCameraScan(true);
     });
-    connect(readTab, &ReadTab::barcodeDecoded, posTab, &PosTab::acceptBarcode);
+    connect(readTab, &ReadTab::barcodeDecoded,
+            posTab, &PosTab::acceptBarcode);
 
-    setCentralWidget(shell);
+    // Store the workspace in the MainWindow member variable
+    workspacePage = shell;
+    mainStack->addWidget(workspacePage);
+
+    setCentralWidget(mainStack);
+
+    connect(loginPage, &LoginDialog::authenticated,
+            this, &MainWindow::showWorkspace);
+
+    mainStack->setCurrentWidget(loginPage);
     setStyleSheet(R"(
         QWidget { font-family: "Segoe UI"; font-size: 10pt; color: #1e293b; }
         QMainWindow { background: #f3f6fb; }
@@ -203,6 +220,25 @@ MainWindow::MainWindow(QWidget *parent)
         QMessageBox::warning(this, "Data files unavailable",
                              "Could not create or open these data files:\n" + failedStartupPaths.join("\n"));
     }
+}
+
+void MainWindow::showWorkspace(UserRole role)
+{
+    authenticatedRole = role;
+
+    setProperty("authenticatedRole",
+                role == UserRole::Manager ? "manager" : "cashier");
+
+    if (role == UserRole::Manager)
+    {
+        setWindowTitle("Counterpoint | Manager Workspace");
+    }
+    else
+    {
+        setWindowTitle("Counterpoint | Cashier Workspace");
+    }
+
+    mainStack->setCurrentWidget(workspacePage);
 }
 
 MainWindow::~MainWindow() = default;
