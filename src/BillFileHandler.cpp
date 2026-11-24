@@ -1,7 +1,8 @@
 #include "BillFileHandler.h"
 #include <cctype>
-#include <cmath>
-#include <filesystem>
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
@@ -9,187 +10,229 @@
 
 using namespace std;
 
+namespace {
+    constexpr int kBillFieldCount = 14;
+
+    string trimWhitespace(const string& text) {
+        size_t start = 0;
+        while (start < text.size() && isspace(static_cast<unsigned char>(text[start]))) {
+            ++start;
+        }
+        size_t end = text.size();
+        while (end > start && isspace(static_cast<unsigned char>(text[end - 1]))) {
+            --end;
+        }
+        return text.substr(start, end - start);
+    }
+
+    string formatDouble(double value) {
+        ostringstream oss;
+        oss << fixed << setprecision(2) << value;
+        return oss.str();
+    }
+
+    bool parseDoubleStrict(const string& raw, double& outValue) {
+        string cleaned = trimWhitespace(raw);
+        if (cleaned.empty()) {
+            return false;
+        }
+        char* endPtr = nullptr;
+        errno = 0;
+        double parsed = strtod(cleaned.c_str(), &endPtr);
+        if (errno != 0 || endPtr == cleaned.c_str()) {
+            return false;
+        }
+        while (*endPtr != '\0') {
+            if (!isspace(static_cast<unsigned char>(*endPtr))) {
+                return false;
+            }
+            ++endPtr;
+        }
+        outValue = parsed;
+        return true;
+    }
+
+    vector<string> splitByHash(const string& line) {
+        vector<string> parts;
+        size_t start = 0;
+        while (true) {
+            size_t pos = line.find('#', start);
+            if (pos == string::npos) {
+                parts.push_back(line.substr(start));
+                break;
+            }
+            parts.push_back(line.substr(start, pos - start));
+            start = pos + 1;
+        }
+        return parts;
+    }
+} // namespace
+
 BillFileHandler::BillFileHandler(string billFilePath)
     : billFilePath_(move(billFilePath)) {
 }
 
 string BillFileHandler::encodeToken(const string& raw) {
-    if (raw.empty()) {
-        return "-";
-    }
-    string out = raw;
-    for (char& c : out) {
-        if (c == ' ') {
-            c = '_';
+    string encoded;
+    encoded.reserve(raw.size());
+    for (size_t i = 0; i < raw.size(); ++i) {
+        char ch = raw[i];
+        if (ch == '%') {
+            encoded += "%25";
+        } else if (ch == '#') {
+            encoded += "%23";
+        } else if (ch == '\n') {
+            encoded += "%0A";
+        } else if (ch == '\r') {
+            encoded += "%0D";
+        } else {
+            encoded.push_back(ch);
         }
     }
-    return out;
+    return encoded;
 }
 
 string BillFileHandler::decodeToken(const string& token) {
-    if (token == "-") {
-        return "";
-    }
-    string out = token;
-    for (char& c : out) {
-        if (c == '_') {
-            c = ' ';
+    string decoded;
+    decoded.reserve(token.size());
+    for (size_t i = 0; i < token.size(); ++i) {
+        if (token[i] == '%' && i + 2 < token.size()) {
+            string hex = token.substr(i + 1, 2);
+            if (hex == "25") {
+                decoded.push_back('%');
+                i += 2;
+                continue;
+            }
+            if (hex == "23") {
+                decoded.push_back('#');
+                i += 2;
+                continue;
+            }
+            if (hex == "0A" || hex == "0a") {
+                decoded.push_back('\n');
+                i += 2;
+                continue;
+            }
+            if (hex == "0D" || hex == "0d") {
+                decoded.push_back('\r');
+                i += 2;
+                continue;
+            }
         }
+        decoded.push_back(token[i]);
     }
-    return out;
+    return decoded;
 }
 
 bool BillFileHandler::validateBillRecord(const Bill& bill) const {
-    if (bill.getBillId().size() != 9) {
-        return false;
-    }
-    for (char c : bill.getBillId()) {
-        if (!isdigit(static_cast<unsigned char>(c))) {
-            return false;
-        }
-    }
-    if (bill.getOrderId().size() != 8) {
-        return false;
-    }
-    if (bill.getItems().empty()) {
-        return false;
-    }
-    if (bill.getPaymentStatus().empty()) {
-        return false;
-    }
-
-    for (const auto& item : bill.getItems()) {
-        if (item.productAcronym.empty()) {
-            return false;
-        }
-        if (item.unitPriceWithoutTax < 0.0 ||
-            item.taxPerUnit < 0.0 ||
-            item.discountPerUnit < 0.0 ||
-            item.quantity <= 0.0) {
-            return false;
-        }
-    }
-
-    double expectedPayable = bill.getTotalWithoutTax() + bill.getTotalTax() - bill.getTotalDiscount();
-    if (expectedPayable < 0.0) {
-        expectedPayable = 0.0;
-    }
-    if (fabs(expectedPayable - bill.getTotalPayable()) > 1e-4) {
-        return false;
-    }
-
-    return true;
+    return bill.isValid();
 }
 
 string BillFileHandler::formatBillLine(const Bill& bill) const {
-    ostringstream itemsStream;
-    itemsStream << setprecision(10);
-    const auto& items = bill.getItems();
-    for (size_t i = 0; i < items.size(); ++i) {
-        if (i > 0) {
-            itemsStream << ";";
-        }
-        itemsStream << encodeToken(items[i].productAcronym) << ":"
-                    << items[i].unitPriceWithoutTax << ":"
-                    << items[i].taxPerUnit << ":"
-                    << items[i].discountPerUnit << ":"
-                    << items[i].quantity;
-    }
-
-    ostringstream out;
-    out << setprecision(10)
-        << bill.getBillId() << " "
-        << encodeToken(bill.getCustomerName()) << " "
-        << bill.getOrderId() << " "
-        << itemsStream.str() << " "
-        << bill.getTotalWithoutTax() << " "
-        << bill.getTotalTax() << " "
-        << bill.getTotalDiscount() << " "
-        << bill.getTotalPayable() << " "
-        << encodeToken(bill.getPaymentStatus()) << " #";
-    return out.str();
+    ostringstream oss;
+    oss << encodeToken(bill.getBillId()) << '#'
+        << encodeToken(bill.getCustomerName()) << '#'
+        << encodeToken(bill.getOrderId()) << '#'
+        << formatDouble(bill.getTotalBillWithoutTax()) << '#'
+        << formatDouble(bill.getTotalTax()) << '#'
+        << formatDouble(bill.getTotalApplicableDiscount()) << '#'
+        << formatDouble(bill.getTotalPayableBill()) << '#'
+        << formatDouble(bill.getAmountReceived()) << '#'
+        << formatDouble(bill.getBalanceReturned()) << '#'
+        << encodeToken(bill.getBillPaymentStatus()) << '#'
+        << formatDouble(bill.getSeasonalDiscount()) << '#'
+        << formatDouble(bill.getSpecialDiscount()) << '#'
+        << encodeToken(bill.getBillDate()) << '#'
+        << encodeToken(bill.getBillTime());
+    return oss.str();
 }
 
 bool BillFileHandler::parseBillLine(const string& rawLine, Bill& out) const {
     string line = rawLine;
-    while (!line.empty() && isspace(static_cast<unsigned char>(line.back()))) {
+    if (!line.empty() && line.back() == '\r') {
         line.pop_back();
     }
-    if (line.empty() || line.back() != '#') {
-        return false;
-    }
-    line.pop_back();
-
-    istringstream stream(line);
-    vector<string> t;
-    string word;
-    while (stream >> word) {
-        t.push_back(word);
-    }
-
-    if (t.size() != 9) {
+    if (trimWhitespace(line).empty()) {
         return false;
     }
 
-    vector<BillItem> items;
-    istringstream itemListStream(t[3]);
-    string itemEntry;
-    while (getline(itemListStream, itemEntry, ';')) {
-        if (itemEntry.empty()) {
-            continue;
-        }
-        istringstream partStream(itemEntry);
-        vector<string> parts;
-        string part;
-        while (getline(partStream, part, ':')) {
-            parts.push_back(part);
-        }
-        if (parts.size() != 5) {
-            return false;
-        }
-
-        try {
-            BillItem bi;
-            bi.productAcronym      = decodeToken(parts[0]);
-            bi.unitPriceWithoutTax = stod(parts[1]);
-            bi.taxPerUnit          = stod(parts[2]);
-            bi.discountPerUnit     = stod(parts[3]);
-            bi.quantity            = stod(parts[4]);
-            items.push_back(move(bi));
-        } catch (...) {
-            return false;
-        }
-    }
-
-    Bill parsed(t[0], decodeToken(t[1]), t[2], move(items), decodeToken(t[8]));
-    if (!validateBillRecord(parsed)) {
+    vector<string> fields = splitByHash(line);
+    if (static_cast<int>(fields.size()) != kBillFieldCount) {
         return false;
     }
 
-    out = move(parsed);
+    double totalWithoutTax = 0.0;
+    double totalTax = 0.0;
+    double totalDiscount = 0.0;
+    double totalPayable = 0.0;
+    double amountReceived = 0.0;
+    double balanceReturned = 0.0;
+    double seasonalDiscount = 0.0;
+    double specialDiscount = 0.0;
+
+    if (!parseDoubleStrict(fields[3], totalWithoutTax)
+        || !parseDoubleStrict(fields[4], totalTax)
+        || !parseDoubleStrict(fields[5], totalDiscount)
+        || !parseDoubleStrict(fields[6], totalPayable)
+        || !parseDoubleStrict(fields[7], amountReceived)
+        || !parseDoubleStrict(fields[8], balanceReturned)
+        || !parseDoubleStrict(fields[10], seasonalDiscount)
+        || !parseDoubleStrict(fields[11], specialDiscount)) {
+        return false;
+    }
+
+    Bill candidate(
+        decodeToken(fields[0]),
+        decodeToken(fields[1]),
+        decodeToken(fields[2]),
+        totalWithoutTax,
+        totalTax,
+        totalDiscount,
+        totalPayable,
+        amountReceived,
+        balanceReturned,
+        decodeToken(fields[9]),
+        seasonalDiscount,
+        specialDiscount,
+        decodeToken(fields[12]),
+        decodeToken(fields[13])
+    );
+
+    if (!candidate.isValid()) {
+        return false;
+    }
+
+    out = candidate;
     return true;
 }
 
 bool BillFileHandler::writeLinesAtomic(const string& targetPath, const vector<string>& lines) const {
     string tempPath = targetPath + ".tmp";
-    {
-        ofstream out(tempPath, ios::trunc);
-        if (!out.is_open()) {
-            return false;
-        }
-        for (const auto& l : lines) {
-            out << l << "\n";
-        }
-        out.flush();
+    ofstream out(tempPath, ios::out | ios::trunc);
+    if (!out.is_open()) {
+        return false;
+    }
+
+    for (size_t i = 0; i < lines.size(); ++i) {
+        out << lines[i] << '\n';
         if (!out.good()) {
+            out.close();
+            remove(tempPath.c_str());
             return false;
         }
     }
 
-    error_code ec;
-    filesystem::rename(tempPath, targetPath, ec);
-    if (ec) {
-        filesystem::remove(tempPath, ec);
+    out.flush();
+    if (!out.good()) {
+        out.close();
+        remove(tempPath.c_str());
+        return false;
+    }
+    out.close();
+
+    remove(targetPath.c_str());
+    if (rename(tempPath.c_str(), targetPath.c_str()) != 0) {
+        remove(tempPath.c_str());
         return false;
     }
     return true;
@@ -200,53 +243,72 @@ bool BillFileHandler::saveBill(const Bill& bill) const {
         return false;
     }
 
+    vector<Bill> existing = loadBills();
     vector<string> lines;
-    ifstream in(billFilePath_);
-    if (in.is_open()) {
-        string line;
-        while (getline(in, line)) {
-            Bill existing;
-            if (parseBillLine(line, existing) && existing.getBillId() == bill.getBillId()) {
-                return false;
-            }
-            lines.push_back(line);
+    lines.reserve(existing.size() + 1);
+
+    bool replaced = false;
+    for (size_t i = 0; i < existing.size(); ++i) {
+        if (existing[i].getBillId() == bill.getBillId()) {
+            lines.push_back(formatBillLine(bill));
+            replaced = true;
+        } else {
+            lines.push_back(formatBillLine(existing[i]));
         }
-        in.close();
     }
 
-    lines.push_back(formatBillLine(bill));
+    if (!replaced) {
+        lines.push_back(formatBillLine(bill));
+    }
+
     return writeLinesAtomic(billFilePath_, lines);
 }
 
 vector<Bill> BillFileHandler::loadBills() const {
     vector<Bill> bills;
-    ifstream in(billFilePath_);
+    ifstream in(billFilePath_, ios::in);
     if (!in.is_open()) {
         return bills;
     }
 
     string line;
     while (getline(in, line)) {
-        Bill b;
-        if (parseBillLine(line, b)) {
-            bills.push_back(move(b));
+        Bill parsed;
+        if (parseBillLine(line, parsed)) {
+            bills.push_back(parsed);
         }
     }
     return bills;
 }
 
 optional<Bill> BillFileHandler::findBillById(const string& billId) const {
-    ifstream in(billFilePath_);
-    if (!in.is_open()) {
-        return nullopt;
-    }
-
-    string line;
-    while (getline(in, line)) {
-        Bill b;
-        if (parseBillLine(line, b) && b.getBillId() == billId) {
-            return b;
+    vector<Bill> bills = loadBills();
+    for (size_t i = 0; i < bills.size(); ++i) {
+        if (bills[i].getBillId() == billId) {
+            return bills[i];
         }
     }
     return nullopt;
+}
+
+optional<Bill> BillFileHandler::findBillByOrderId(const string& orderId) const {
+    vector<Bill> bills = loadBills();
+    for (size_t i = bills.size(); i > 0; --i) {   // newest bill of the order wins
+        if (bills[i - 1].getOrderId() == orderId) {
+            return bills[i - 1];
+        }
+    }
+    return nullopt;
+}
+
+bool BillFileHandler::removeBill(const string& billId) const {
+    vector<Bill> existing = loadBills();
+    vector<string> lines;
+    lines.reserve(existing.size());
+    for (size_t i = 0; i < existing.size(); ++i) {
+        if (existing[i].getBillId() != billId) {
+            lines.push_back(formatBillLine(existing[i]));
+        }
+    }
+    return writeLinesAtomic(billFilePath_, lines);
 }

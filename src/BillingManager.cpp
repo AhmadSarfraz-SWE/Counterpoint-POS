@@ -1,7 +1,10 @@
 #include "BillingManager.h"
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <iomanip>
+#include <sstream>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -18,23 +21,35 @@ tm toLocal(time_t t) {
 #endif
     return tmStruct;
 }
+
 } // namespace
 
-BillingManager::BillingManager(ProductManager& productManager,
-                               OrderManager& orderManager,
-                               OrderFileHandler orderFileHandler,
-                               BillFileHandler billFileHandler,
-                               Clock clock)
+BillingManager::BillingManager(
+    ProductManager& productManager,
+    OrderManager& orderManager,
+    OrderFileHandler orderFileHandler,
+    BillFileHandler billFileHandler,
+    BillDetailFileHandler billDetailFileHandler,
+    Clock clock
+    )
     : productManager_(productManager),
-      orderManager_(orderManager),
-      orderFileHandler_(move(orderFileHandler)),
-      billFileHandler_(move(billFileHandler)),
-      clock_(move(clock)) {
+    orderManager_(orderManager),
+    orderFileHandler_(move(orderFileHandler)),
+    billFileHandler_(move(billFileHandler)),
+    billDetailFileHandler_(move(billDetailFileHandler)),
+    clock_(move(clock)) {
     for (const auto& existingBill : billFileHandler_.loadBills()) {
         registerExistingBillId(existingBill.getBillId());
     }
-    for (const auto& existingOrder : orderFileHandler_.loadOrders()) {
+    restoreSavedOrders();
+}
+
+void BillingManager::restoreSavedOrders() {
+    for (const Order& existingOrder : orderFileHandler_.loadOrders()) {
         orderManager_.registerExistingOrderId(existingOrder.getOrderId());
+        if (existingOrder.getOrderStatus() == OrderStatus::OnHold) {
+            orderManager_.restoreHeldOrder(existingOrder);
+        }
     }
 }
 
@@ -48,6 +63,26 @@ void BillingManager::registerExistingBillId(const string& billId) {
         }
     }
     usedBillIds_.insert(billId);
+}
+
+string BillingManager::currentDateString() const {
+    tm tmStruct = toLocal(clock_());
+    ostringstream oss;
+    oss << setfill('0')
+        << setw(4) << (tmStruct.tm_year + 1900) << '-'
+        << setw(2) << (tmStruct.tm_mon + 1) << '-'
+        << setw(2) << tmStruct.tm_mday;
+    return oss.str();
+}
+
+string BillingManager::currentTimeString() const {
+    tm tmStruct = toLocal(clock_());
+    ostringstream oss;
+    oss << setfill('0')
+        << setw(2) << tmStruct.tm_hour << ':'
+        << setw(2) << tmStruct.tm_min << ':'
+        << setw(2) << tmStruct.tm_sec;
+    return oss.str();
 }
 
 string BillingManager::generateBillId() {
@@ -89,15 +124,62 @@ double BillingManager::calculateTotalTax(const Order& order) const {
     return totalTax;
 }
 
-double BillingManager::calculateTotalDiscount(const Order& order) const {
-    double totalDiscount = 0.0;
+bool BillingManager::validateSpecialDiscount(double percent) const {
+    return isfinite(percent) && percent >= 0.0 && percent <= kMaxSpecialDiscountPercent;
+}
+
+bool BillingManager::setSpecialDiscountPercent(double percent) {
+    if (!validateSpecialDiscount(percent)) {
+        return false;
+    }
+    specialDiscountPercent_ = percent;
+    return true;
+}
+
+double BillingManager::getSpecialDiscountPercent() const {
+    return specialDiscountPercent_;
+}
+
+double BillingManager::applySpecialDiscount(const Order& order, double percent) const {
+    if (!validateSpecialDiscount(percent)) {
+        return 0.0;
+    }
+    return calculateSubtotal(order) * (percent / 100.0);
+}
+
+double BillingManager::getSeasonalDiscountPercent() const {
+    if (!seasonManager_) {
+        return 0.0;
+    }
+    auto season = seasonManager_->getActiveSeason(currentDateString());
+    return season ? season->getDiscountPercentage() : 0.0;
+}
+
+double BillingManager::calculateItemDiscount(const Order& order) const {
+    double itemDiscount = 0.0;
     for (const auto& item : order.getItems()) {
         auto prod = productManager_.findByBarcode(item.getBarcode());
         if (prod) {
-            totalDiscount += prod->getDiscount() * item.getQuantity();
+            itemDiscount += prod->getDiscount() * item.getQuantity();
         }
     }
-    return totalDiscount;
+    return itemDiscount;
+}
+
+double BillingManager::calculateSeasonalDiscount(const Order& order) const {
+    return calculateSubtotal(order) * (getSeasonalDiscountPercent() / 100.0);
+}
+
+double BillingManager::calculateSpecialDiscount(const Order& order) const {
+    return applySpecialDiscount(order, specialDiscountPercent_);
+}
+
+double BillingManager::calculateTotalDiscount(const Order& order) const {
+    const double total = calculateItemDiscount(order)
+    + calculateSeasonalDiscount(order)
+        + calculateSpecialDiscount(order);
+    const double ceiling = calculateSubtotal(order) + calculateTotalTax(order);
+    return min(total, ceiling);
 }
 
 double BillingManager::calculateTotalPayable(const Order& order) const {
@@ -108,37 +190,129 @@ double BillingManager::calculateTotalPayable(const Order& order) const {
     return payable;
 }
 
-optional<Bill> BillingManager::generateBill(const Order& order) {
+vector<BillItem> BillingManager::buildBillItems(const Order& order) const {
+    vector<BillItem> items;
+    items.reserve(order.getItems().size());
+    for (const auto& item : order.getItems()) {
+        auto prod = productManager_.findByBarcode(item.getBarcode());
+        if (!prod) {
+            continue;
+        }
+        BillItem line;
+        line.barcode = prod->getBarcode();
+        line.productAcronym = prod->getAcronym();
+        line.unitPriceWithoutTax = prod->getPrice();
+        line.taxPerUnit = prod->getTax();
+        line.discountPerUnit = prod->getDiscount();
+        line.quantity = item.getQuantity();
+        items.push_back(line);
+    }
+    return items;
+}
+
+vector<BillItem> BillingManager::buildBillItems(const vector<BillDetail>& details) const {
+    vector<BillItem> items;
+    items.reserve(details.size());
+    for (const auto& detail : details) {
+        BillItem line;
+        line.productAcronym = detail.getProductAcronym();
+        line.unitPriceWithoutTax = detail.getProductUnitPriceWithoutTax();
+        line.quantity = detail.getProductQuantity();
+        if (line.quantity > 0.0) {
+            line.discountPerUnit = detail.getDiscountOnBoughtProduct() / line.quantity;
+        }
+        for (const auto& prod : productManager_.getAllProducts()) {
+            if (prod.getAcronym() == line.productAcronym) {
+                line.barcode = prod.getBarcode();
+                line.taxPerUnit = prod.getTax();
+                break;
+            }
+        }
+        items.push_back(line);
+    }
+    return items;
+}
+
+optional<Bill> BillingManager::withItems(optional<Bill> bill) const {
+    if (bill) {
+        bill->setItems(buildBillItems(billDetailFileHandler_.findBillDetailsById(bill->getBillId())));
+    }
+    return bill;
+}
+
+vector<BillDetail> BillingManager::buildBillDetails(const Order& order, const string& billId) const {
+    vector<BillDetail> details;
+    details.reserve(order.getItems().size());
+    for (const auto& item : order.getItems()) {
+        auto prod = productManager_.findByBarcode(item.getBarcode());
+        if (!prod) {
+            return {};
+        }
+        details.emplace_back(
+            billId,
+            prod->getAcronym(),
+            prod->getPrice(),
+            item.getQuantity(),
+            prod->getDiscount() * item.getQuantity()
+            );
+    }
+    return details;
+}
+
+optional<Bill> BillingManager::buildBill(const Order& order, const string& billId) const {
     if (order.getItems().empty()) {
         return nullopt;
     }
-
-    vector<BillItem> billItems;
-    billItems.reserve(order.getItems().size());
 
     for (const auto& item : order.getItems()) {
         auto prod = productManager_.findByBarcode(item.getBarcode());
         if (!prod) {
             return nullopt;
         }
-
-        BillItem bi;
-        bi.productId           = prod->getId();
-        bi.barcode             = prod->getBarcode();
-        bi.productAcronym      = prod->getAcronym();
-        bi.unitPriceWithoutTax = prod->getPrice();
-        bi.taxPerUnit          = prod->getTax();
-        bi.discountPerUnit     = prod->getDiscount();
-        bi.quantity            = item.getQuantity();
-        billItems.push_back(move(bi));
     }
 
-    string status = "unpaid";
-    if (order.getOrderStatus() == OrderStatus::Paid) {
-        status = "paid";
-    }
-    Bill bill(generateBillId(), order.getCustomerName(), order.getOrderId(), move(billItems), status);
+    double withoutTax = calculateSubtotal(order);
+    double tax = calculateTotalTax(order);
+    double totalDiscount = calculateTotalDiscount(order);
+    double payable = calculateTotalPayable(order);
+    double seasonalAmount = calculateSeasonalDiscount(order);
+    double specialAmount = calculateSpecialDiscount(order);
+    double balance = max(0.0, paymentAmount_ - payable);
+
+    Bill bill(
+        billId,
+        order.getCustomerName(),
+        order.getOrderId(),
+        withoutTax,
+        tax,
+        totalDiscount,
+        payable,
+        paymentAmount_,
+        balance,
+        toString(order.getOrderStatus()),
+        seasonalAmount,
+        specialAmount,
+        currentDateString(),
+        currentTimeString()
+        );
+    bill.setItems(buildBillItems(order));
     return bill;
+}
+
+optional<Bill> BillingManager::generateBill(const Order& order) {
+    if (order.getItems().empty()) {
+        return nullopt;
+    }
+    string id = generateBillId();
+    auto bill = buildBill(order, id);
+    if (!bill) {
+        usedBillIds_.erase(id);
+    }
+    return bill;
+}
+
+optional<Bill> BillingManager::previewBill(const Order& order) const {
+    return buildBill(order, "000000000");
 }
 
 void BillingManager::setPaymentDetails(double amount, PaymentMode mode, const string& merchant) {
@@ -170,13 +344,14 @@ bool BillingManager::updatePaymentStatus(Bill& bill, const string& status) const
     if (status.empty()) {
         return false;
     }
-    bill.setPaymentStatus(status);
+    bill.setBillPaymentStatus(status);
     return true;
 }
 
 BillingResult BillingManager::finalizeBill(optional<Bill>& outBill) {
     outBill.reset();
     changeReturned_ = 0.0;
+    lastPersistenceErrorPath_.clear();
 
     const Order* current = orderManager_.getCurrentOrder();
     if (!current) {
@@ -203,49 +378,103 @@ BillingResult BillingManager::finalizeBill(optional<Bill>& outBill) {
         return BillingResult::InvalidPayment;
     }
 
-    auto billOpt = generateBill(*current);
+    const string billId = generateBillId();
+    auto billOpt = buildBill(*current, billId);
     if (!billOpt) {
+        usedBillIds_.erase(billId);
+        return BillingResult::ProductNotFound;
+    }
+    vector<BillDetail> details = buildBillDetails(*current, billId);
+    if (details.empty()) {
+        usedBillIds_.erase(billId);
         return BillingResult::ProductNotFound;
     }
 
     Bill bill = move(*billOpt);
-    updatePaymentStatus(bill, "paid");
+    updatePaymentStatus(bill, toString(OrderStatus::Paid));
 
-    auto completedOrderOpt = orderManager_.completePayment(paymentAmount_, paymentMode_, merchantName_);
-    if (!completedOrderOpt) {
-        return BillingResult::OrderNotPlaced;
+    Order completed = *current;
+    const double payable = bill.getTotalPayableBill();
+    completed.setPayment(payable, paymentMode_, merchantName_);
+    completed.setOrderStatus(OrderStatus::Paid);
+    const string orderId = completed.getOrderId();
+
+    optional<Order> previous = orderFileHandler_.findOrderById(orderId);
+
+    auto fail = [&](BillingResult result, const string& path) {
+        lastPersistenceErrorPath_ = path;
+        usedBillIds_.erase(billId);
+        return result;
+    };
+    auto restoreOrderFiles = [&]() {
+        if (previous) {
+            if (!orderFileHandler_.saveOrder(*previous)) {
+                lastPersistenceErrorPath_ += "\nCleanup also failed: Order.txt";
+            }
+            const bool detailsOk = previous->getItems().empty()
+                                       ? orderFileHandler_.removeOrderDetails(orderId)
+                                       : orderFileHandler_.saveOrderDetails(*previous);
+            if (!detailsOk) {
+                lastPersistenceErrorPath_ += "\nCleanup also failed: OrderDetail.txt";
+            }
+        } else {
+            if (!orderFileHandler_.removeOrderDetails(orderId)) {
+                lastPersistenceErrorPath_ += "\nCleanup also failed: OrderDetail.txt";
+            }
+            if (!orderFileHandler_.removeOrderRecord(orderId)) {
+                lastPersistenceErrorPath_ += "\nCleanup also failed: Order.txt";
+            }
+        }
+    };
+
+    if (!orderFileHandler_.saveOrder(completed)) {
+        BillingResult r = fail(BillingResult::PersistenceFailed, "Order.txt");
+        restoreOrderFiles();
+        return r;
     }
-    Order completedOrder = move(*completedOrderOpt);
 
-    if (!orderFileHandler_.saveOrder(completedOrder)) {
-        return BillingResult::PersistenceFailed;
-    }
-
-    if (!orderFileHandler_.saveOrderDetails(completedOrder)) {
-        orderFileHandler_.removeOrderRecord(completedOrder.getOrderId());
-        return BillingResult::PersistenceFailed;
-    }
-
-    if (!billFileHandler_.saveBill(bill)) {
-        orderFileHandler_.removeOrderDetails(completedOrder.getOrderId());
-        orderFileHandler_.removeOrderRecord(completedOrder.getOrderId());
-        return BillingResult::PersistenceFailed;
+    if (!orderFileHandler_.saveOrderDetails(completed)) {
+        BillingResult r = fail(BillingResult::PersistenceFailed, "OrderDetail.txt");
+        restoreOrderFiles();
+        return r;
     }
 
     vector<pair<string, double>> deducted;
-    for (const auto& item : completedOrder.getItems()) {
-        if (!productManager_.updateStock(item.getBarcode(), -item.getQuantity())) {
-            for (const auto& prev : deducted) {
-                productManager_.updateStock(prev.first, prev.second);
+    auto rollbackStock = [&]() {
+        for (const auto& prev : deducted) {
+            if (!productManager_.updateStock(prev.first, prev.second)) {
+                lastPersistenceErrorPath_ += "\nInventory rollback also failed: " + productManager_.getProductFilePath();
             }
-            orderFileHandler_.removeOrderDetails(completedOrder.getOrderId());
-            orderFileHandler_.removeOrderRecord(completedOrder.getOrderId());
-            return BillingResult::InventoryUpdateFailed;
+        }
+    };
+    for (const auto& item : completed.getItems()) {
+        if (!productManager_.updateStock(item.getBarcode(), -item.getQuantity())) {
+            BillingResult r = fail(BillingResult::InventoryUpdateFailed, productManager_.getProductFilePath());
+            rollbackStock();
+            restoreOrderFiles();
+            return r;
         }
         deducted.emplace_back(item.getBarcode(), item.getQuantity());
     }
 
-    changeReturned_ = paymentAmount_ - bill.getTotalPayable();
+    if (!billFileHandler_.saveBill(bill)) {
+        BillingResult r = fail(BillingResult::PersistenceFailed, "Bill.txt");
+        rollbackStock();
+        restoreOrderFiles();
+        return r;
+    }
+
+    if (!billDetailFileHandler_.saveBillDetails(details)) {
+        BillingResult r = fail(BillingResult::PersistenceFailed, "BillDetail.txt");
+        billFileHandler_.removeBill(bill.getBillId());
+        rollbackStock();
+        restoreOrderFiles();
+        return r;
+    }
+
+    orderManager_.completePayment(payable, paymentMode_, merchantName_);
+
+    changeReturned_ = bill.getBalanceReturned();
     if (changeReturned_ < 0.0) {
         changeReturned_ = 0.0;
     }
@@ -253,7 +482,173 @@ BillingResult BillingManager::finalizeBill(optional<Bill>& outBill) {
     paymentAmount_ = 0.0;
     paymentMode_ = PaymentMode::NotSet;
     merchantName_.clear();
+    specialDiscountPercent_ = 0.0;
 
     outBill = move(bill);
     return BillingResult::Success;
+}
+
+BillingResult BillingManager::holdCurrentOrder() {
+    lastPersistenceErrorPath_.clear();
+    const Order* current = orderManager_.getCurrentOrder();
+    if (!current) {
+        return BillingResult::NoActiveOrder;
+    }
+    const string id = current->getOrderId();
+
+    switch (orderManager_.holdOrder()) {
+    case OrderResult::Success:       break;
+    case OrderResult::NoActiveOrder: return BillingResult::NoActiveOrder;
+    case OrderResult::EmptyOrder:    return BillingResult::EmptyOrder;
+    default:                         return BillingResult::OrderNotEditable;
+    }
+
+    const Order& held = orderManager_.getHeldOrders().at(id);
+    if (!orderFileHandler_.saveOrder(held)) {
+        lastPersistenceErrorPath_ = "Order.txt";
+        orderManager_.resumeOrder(id);
+        return BillingResult::PersistenceFailed;
+    }
+    if (!orderFileHandler_.saveOrderDetails(held)) {
+        lastPersistenceErrorPath_ = "OrderDetail.txt";
+        orderFileHandler_.removeOrderRecord(id);
+        orderManager_.resumeOrder(id);
+        return BillingResult::PersistenceFailed;
+    }
+    return BillingResult::Success;
+}
+
+OrderResult BillingManager::resumeHeldOrder(const string& orderId) {
+    return orderManager_.resumeOrder(orderId);
+}
+
+BillingResult BillingManager::cancelCurrentOrder() {
+    lastPersistenceErrorPath_.clear();
+    const Order* current = orderManager_.getCurrentOrder();
+    if (!current) {
+        return BillingResult::NoActiveOrder;
+    }
+    const string id = current->getOrderId();
+    orderManager_.cancelOrder();
+
+    const bool detailsOk = orderFileHandler_.removeOrderDetails(id);
+    const bool recordOk = orderFileHandler_.removeOrderRecord(id);
+    if (!detailsOk || !recordOk) {
+        lastPersistenceErrorPath_ = !recordOk ? "Order.txt" : "OrderDetail.txt";
+        return BillingResult::PersistenceFailed;
+    }
+    return BillingResult::Success;
+}
+
+optional<Bill> BillingManager::findBillByOrderId(const string& orderId) const {
+    return withItems(billFileHandler_.findBillByOrderId(orderId));
+}
+
+optional<Bill> BillingManager::findBillById(const string& billId) const {
+    return withItems(billFileHandler_.findBillById(billId));
+}
+
+vector<BillDetail> BillingManager::getBillDetails(const string& billId) const {
+    return billDetailFileHandler_.findBillDetailsById(billId);
+}
+
+optional<Bill> BillingManager::rebuildBillForOrder(const Order& editedOrder) const {
+    auto old = billFileHandler_.findBillByOrderId(editedOrder.getOrderId());
+    if (!old || editedOrder.getItems().empty()) {
+        return nullopt;
+    }
+    for (const auto& item : editedOrder.getItems()) {
+        if (!productManager_.findByBarcode(item.getBarcode())) {
+            return nullopt;
+        }
+    }
+
+    const double withoutTax = calculateSubtotal(editedOrder);
+    const double tax = calculateTotalTax(editedOrder);
+    const double oldSubtotal = old->getTotalBillWithoutTax();
+
+    // The seasonal / special discount keep the percentage the customer originally received.
+    double seasonalAmount = 0.0;
+    double specialAmount = 0.0;
+    if (oldSubtotal > 0.0) {
+        seasonalAmount = withoutTax * (old->getSeasonalDiscount() / oldSubtotal);
+        specialAmount = withoutTax * (old->getSpecialDiscount() / oldSubtotal);
+    }
+
+    const double totalDiscount = min(calculateItemDiscount(editedOrder) + seasonalAmount + specialAmount,
+                                     withoutTax + tax);
+    const double payable = max(0.0, withoutTax + tax - totalDiscount);
+    const double received = old->getAmountReceived();
+
+    Bill rebuilt(
+        old->getBillId(),
+        editedOrder.getCustomerName(),
+        editedOrder.getOrderId(),
+        withoutTax,
+        tax,
+        totalDiscount,
+        payable,
+        received,
+        max(0.0, received - payable),
+        old->getBillPaymentStatus(),
+        seasonalAmount,
+        specialAmount,
+        old->getBillDate(),
+        old->getBillTime()
+        );
+    rebuilt.setItems(buildBillItems(editedOrder));
+    return rebuilt;
+}
+
+bool BillingManager::updateBillForEditedOrder(const Order& editedOrder) {
+    lastPersistenceErrorPath_.clear();
+    auto rebuilt = rebuildBillForOrder(editedOrder);
+    if (!rebuilt) {
+        return false;
+    }
+    const vector<BillDetail> newDetails = buildBillDetails(editedOrder, rebuilt->getBillId());
+    if (newDetails.empty()) {
+        return false;
+    }
+    const auto oldBill = billFileHandler_.findBillById(rebuilt->getBillId());
+
+    if (!billFileHandler_.saveBill(*rebuilt)) {
+        lastPersistenceErrorPath_ = "Bill.txt";
+        return false;
+    }
+    if (!billDetailFileHandler_.updateBillDetails(rebuilt->getBillId(), newDetails)) {
+        lastPersistenceErrorPath_ = "BillDetail.txt";
+        if (oldBill) {
+            billFileHandler_.saveBill(*oldBill);   // undo
+        }
+        return false;
+    }
+    return true;
+}
+
+const char* describe(BillingResult result) {
+    switch (result.value) {
+    case BillingResult::Success:
+        return "Operation completed successfully.";
+    case BillingResult::NoActiveOrder:
+        return "There is no active order.";
+    case BillingResult::OrderNotPlaced:
+        return "Place the order before payment.";
+    case BillingResult::EmptyOrder:
+        return "Cannot process an empty order.";
+    case BillingResult::ProductNotFound:
+        return "One or more products in the order were not found.";
+    case BillingResult::InsufficientStock:
+        return "Insufficient stock for one or more items.";
+    case BillingResult::InvalidPayment:
+        return "Invalid payment details or insufficient amount.";
+    case BillingResult::OrderNotEditable:
+        return "Order cannot be modified in its current state.";
+    case BillingResult::PersistenceFailed:
+        return "Failed to save order or billing records.";
+    case BillingResult::InventoryUpdateFailed:
+        return "Failed to update product inventory.";
+    default:
+        return "Billing operation failed.";
+    }
 }

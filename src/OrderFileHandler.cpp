@@ -1,16 +1,26 @@
 #include "OrderFileHandler.h"
 #include <cctype>
-#include <filesystem>
+#include <cstdio>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
+#include <string>
 #include <utility>
+#include <vector>
 
 using namespace std;
 
 OrderFileHandler::OrderFileHandler(string orderFilePath, string orderDetailFilePath)
     : orderFilePath_(move(orderFilePath)),
-      orderDetailFilePath_(move(orderDetailFilePath)) {
+    orderDetailFilePath_(move(orderDetailFilePath)) {
+}
+
+const string& OrderFileHandler::orderFilePath() const {
+    return orderFilePath_;
+}
+
+const string& OrderFileHandler::orderDetailFilePath() const {
+    return orderDetailFilePath_;
 }
 
 string OrderFileHandler::encodeToken(const string& raw) {
@@ -152,15 +162,17 @@ bool OrderFileHandler::writeLinesAtomic(const string& targetPath, const vector<s
             out << l << "\n";
         }
         out.flush();
-        if (!out.good()) {
+        const bool flushed = out.good();
+        out.close();
+        if (!flushed || out.fail()) {
+            remove(tempPath.c_str());
             return false;
         }
     }
 
-    error_code ec;
-    filesystem::rename(tempPath, targetPath, ec);
-    if (ec) {
-        filesystem::remove(tempPath, ec);
+    remove(targetPath.c_str());
+    if (rename(tempPath.c_str(), targetPath.c_str()) != 0) {
+        remove(tempPath.c_str());
         return false;
     }
     return true;
@@ -226,9 +238,12 @@ vector<Order> OrderFileHandler::loadOrders() const {
     while (getline(in, line)) {
         Order o;
         if (parseOrderLine(line, o)) {
+            const OrderStatus savedStatus = o.getOrderStatus();
+            o.setOrderStatus(OrderStatus::InProgress);
             for (const auto& item : loadOrderDetails(o.getOrderId())) {
                 o.addItem(item);
             }
+            o.setOrderStatus(savedStatus);
             orders.push_back(move(o));
         }
     }
@@ -263,9 +278,12 @@ optional<Order> OrderFileHandler::findOrderById(const string& orderId) const {
     while (getline(in, line)) {
         Order o;
         if (parseOrderLine(line, o) && o.getOrderId() == orderId) {
+            const OrderStatus savedStatus = o.getOrderStatus();
+            o.setOrderStatus(OrderStatus::InProgress);
             for (const auto& item : loadOrderDetails(orderId)) {
                 o.addItem(item);
             }
+            o.setOrderStatus(savedStatus);
             return o;
         }
     }
