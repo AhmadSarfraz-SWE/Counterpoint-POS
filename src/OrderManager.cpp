@@ -100,7 +100,12 @@ OrderResult OrderManager::placeOrder() {
 std::optional<Order> OrderManager::completePayment(double amount, PaymentMode mode, const std::string& merchant) {
     if (isEditing() || !current_ || !current_->isLocked()) return std::nullopt;   // must be placed first
 
+    const std::tm paidAt = localTime(clock_());
+    char paymentDate[48];
+    std::snprintf(paymentDate, sizeof paymentDate, "%02d-%02d-%04d",
+                  paidAt.tm_mday, paidAt.tm_mon + 1, paidAt.tm_year + 1900);
     current_->setPayment(amount, mode, merchant);
+    current_->setPaymentDate(paymentDate);
     current_->setOrderStatus(OrderStatus::Paid);
     Order done = std::move(*current_);
     current_.reset();

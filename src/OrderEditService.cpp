@@ -21,7 +21,7 @@ std::optional<Order> OrderEditService::findOrderById(const std::string& orderId)
     return loadOrder(orderId);
 }
 
-OrderResult OrderEditService::validateOrderEdit(const Order& order, UserRole role) const {
+OrderResult OrderEditService::validateOrderEdit(const Order& order, UserRole) const {
     switch (order.getOrderStatus()) {
         case OrderStatus::InProgress:
         case OrderStatus::OnHold:   return OrderResult::Success;
@@ -30,7 +30,6 @@ OrderResult OrderEditService::validateOrderEdit(const Order& order, UserRole rol
     }
 
     if (!policy_.isWithinEditPeriod(order, clock_())) return OrderResult::EditPeriodExpired;
-    if (role == UserRole::Manager) return OrderResult::Success;     // the manager is the approver
 
     switch (approvals_.stateOf(order.getOrderId())) {
         case ApprovalState::Approved: return OrderResult::Success;
@@ -48,7 +47,9 @@ OrderResult OrderEditService::editOrder(const std::string& orderId, UserRole rol
 
     OrderResult allowed = validateOrderEdit(*order, role);
     if (allowed != OrderResult::Success) return allowed;
-    return manager_.beginEdit(*order);
+    OrderResult result = manager_.beginEdit(*order);
+    if (result == OrderResult::Success) activeEditRole_ = role;
+    return result;
 }
 
 OrderResult OrderEditService::updateOrder() {
@@ -57,6 +58,9 @@ OrderResult OrderEditService::updateOrder() {
     const Order* original = manager_.getEditOriginal();
     auto edited = manager_.getEditedOrder();
     if (!original || !edited) return OrderResult::NoEditSession;
+    if (!activeEditRole_) return OrderResult::NoEditSession;
+    const OrderResult allowed = validateOrderEdit(*original, *activeEditRole_);
+    if (allowed != OrderResult::Success) return allowed;
     if (edited->getItems().empty()) return OrderResult::EmptyOrder;   // use deleteOrder to remove an order
 
     // Stock was deducted when a paid order was paid, so only the difference changes now.
@@ -74,7 +78,9 @@ OrderResult OrderEditService::updateOrder() {
     }
 
     approvals_.consume(edited->getOrderId());    // one approval = one edit
-    return manager_.finishEdit();
+    const OrderResult result = manager_.finishEdit();
+    activeEditRole_.reset();
+    return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -103,6 +109,9 @@ OrderResult OrderEditService::approveOrderEdit(const std::string& orderId, UserR
     if (role != UserRole::Manager) return OrderResult::NotAuthorized;
     auto order = findOrderById(orderId);
     if (!order) return OrderResult::OrderNotFound;
+    if (order->getOrderStatus() != OrderStatus::Paid)
+        return order->getOrderStatus() == OrderStatus::Archived
+            ? OrderResult::OrderArchived : OrderResult::ApprovalNotNeeded;
     if (approvals_.stateOf(orderId) != ApprovalState::Pending) return OrderResult::NoPendingRequest;
     if (!isWithinEditPeriod(*order)) return OrderResult::EditPeriodExpired;
     return approvals_.approve(orderId) ? OrderResult::Success : OrderResult::SaveFailed;
@@ -125,7 +134,18 @@ OrderResult OrderEditService::deleteOrder(const std::string& orderId, UserRole r
     auto order = findOrderById(orderId);
     if (!order) return OrderResult::OrderNotFound;
 
-    OrderResult allowed = validateOrderEdit(*order, role);     // same permission as editing
+    OrderResult allowed;
+    if (order->getOrderStatus() == OrderStatus::Archived) {
+        allowed = OrderResult::OrderArchived;
+    } else if (order->getOrderStatus() == OrderStatus::Paid
+               && role == UserRole::Manager
+               && isWithinEditPeriod(*order)) {
+        // Preserve the manager's existing delete permission; editing a paid
+        // order still requires an explicit recorded approval.
+        allowed = OrderResult::Success;
+    } else {
+        allowed = validateOrderEdit(*order, role);
+    }
     if (allowed != OrderResult::Success) return allowed;
 
     const bool stockWasDeducted = stock_ && order->getOrderStatus() == OrderStatus::Paid;

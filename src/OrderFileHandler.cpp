@@ -50,7 +50,8 @@ string OrderFileHandler::formatOrderLine(const Order& order) const {
         << toString(order.getOrderStatus()) << " "
         << order.getPaymentAmount() << " "
         << toString(order.getPaymentMode()) << " "
-        << encodeToken(order.getMerchantName()) << " #";
+        << encodeToken(order.getMerchantName()) << " "
+        << encodeToken(order.getPaymentDate()) << " #";
     return out.str();
 }
 
@@ -81,7 +82,7 @@ bool OrderFileHandler::parseOrderLine(const string& rawLine, Order& out) const {
         t.push_back(word);
     }
 
-    if (t.size() != 9) {
+    if (t.size() != 9 && t.size() != 10) {
         return false;
     }
 
@@ -105,6 +106,10 @@ bool OrderFileHandler::parseOrderLine(const string& rawLine, Order& out) const {
     Order parsed(t[0], t[1], t[2], decodeToken(t[3]), decodeToken(t[4]));
     parsed.setOrderStatus(status);
     parsed.setPayment(paymentAmount, mode, decodeToken(t[8]));
+    // Older rows have no payment date; leave it unknown instead of guessing
+    // from the order creation date and applying the seven-day rule incorrectly.
+    if (t.size() == 10)
+        parsed.setPaymentDate(decodeToken(t[9]));
     out = move(parsed);
     return true;
 }

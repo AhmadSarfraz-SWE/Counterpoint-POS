@@ -55,6 +55,7 @@ int main() {
     CHECK(manager.placeOrder() == OrderResult::Success);
     auto paid = manager.completePayment(9700, PaymentMode::Cash, "-");
     CHECK(paid.has_value());
+    CHECK(paid->getPaymentDate() == "22-11-2026");
     for (const OrderItem& item : paid->getItems())      // what BillingManager::finalizeBill does
         CHECK(products.updateStock(item.getBarcode(), -item.getQuantity()));
     CHECK(repo.saveOrder(*paid));
@@ -65,6 +66,7 @@ int main() {
     auto loaded = edits.loadOrder(id);
     CHECK(loaded && loaded->getItems().size() == 2 && loaded->getCustomerName() == "Ali Khan");
     CHECK(loaded->getOrderStatus() == OrderStatus::Paid);
+    CHECK(loaded->getPaymentDate() == "22-11-2026");
 
     // approval survives a restart
     CHECK(edits.requestEditApproval(id) == OrderResult::Success);
