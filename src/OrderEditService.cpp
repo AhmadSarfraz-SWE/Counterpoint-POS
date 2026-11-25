@@ -30,7 +30,6 @@ OrderResult OrderEditService::validateOrderEdit(const Order& order, UserRole) co
     }
 
     if (!policy_.isWithinEditPeriod(order, clock_())) return OrderResult::EditPeriodExpired;
-
     switch (approvals_.stateOf(order.getOrderId())) {
         case ApprovalState::Approved: return OrderResult::Success;
         case ApprovalState::Pending:  return OrderResult::ApprovalPending;
@@ -93,8 +92,9 @@ bool OrderEditService::isWithinEditPeriod(const Order& order) const {
 OrderResult OrderEditService::requestEditApproval(const std::string& orderId) {
     auto order = findOrderById(orderId);
     if (!order) return OrderResult::OrderNotFound;
-    if (order->getOrderStatus() == OrderStatus::Archived) return OrderResult::OrderArchived;
-    if (order->getOrderStatus() != OrderStatus::Paid) return OrderResult::ApprovalNotNeeded;
+    if (order->getOrderStatus() != OrderStatus::Paid)
+        return order->getOrderStatus() == OrderStatus::Archived
+            ? OrderResult::OrderArchived : OrderResult::ApprovalNotNeeded;
     if (!isWithinEditPeriod(*order)) return OrderResult::EditPeriodExpired;
 
     switch (approvals_.stateOf(orderId)) {
@@ -137,12 +137,10 @@ OrderResult OrderEditService::deleteOrder(const std::string& orderId, UserRole r
     OrderResult allowed;
     if (order->getOrderStatus() == OrderStatus::Archived) {
         allowed = OrderResult::OrderArchived;
-    } else if (order->getOrderStatus() == OrderStatus::Paid
-               && role == UserRole::Manager
-               && isWithinEditPeriod(*order)) {
-        // Preserve the manager's existing delete permission; editing a paid
-        // order still requires an explicit recorded approval.
-        allowed = OrderResult::Success;
+    } else if (order->getOrderStatus() == OrderStatus::Paid) {
+        // An edit approval cannot be reused to delete a paid order.
+        if (role != UserRole::Manager) return OrderResult::NotAuthorized;
+        allowed = isWithinEditPeriod(*order) ? OrderResult::Success : OrderResult::EditPeriodExpired;
     } else {
         allowed = validateOrderEdit(*order, role);
     }

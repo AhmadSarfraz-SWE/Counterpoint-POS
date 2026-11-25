@@ -18,12 +18,13 @@ int main() {
     filesystem::remove("Test_Order.txt");
     filesystem::remove("Test_OrderDetail.txt");
     filesystem::remove("Test_Bill.txt");
+    filesystem::remove("Test_BillDetail.txt");
 
     ProductFileHandler prodFile("Test_Products.txt");
     vector<Product> initialProducts = {
-        Product(1, "123456", "RICE5KG", "Basmati Rice 5kg", "count", 1850.0, 120.0, 50.0, 40.0, "barcodes/123456.png"),
-        Product(2, "234567", "MILK1L", "Olpers Milk", "count", 310.0, 15.0, 10.0, 100.0, "barcodes/234567.png"),
-        Product(3, "345678", "SUGAR", "Loose Sugar", "weight", 180.0, 0.0, 5.0, 25.5, "barcodes/345678.png")
+        Product(1, "123456", "12", "RICE5KG", "Basmati Rice 5kg", "count", 1850.0, 120.0, 50.0, 40.0, "barcodes/123456.png"),
+        Product(2, "234567", "23", "MILK1L", "Olpers Milk", "count", 310.0, 15.0, 10.0, 100.0, "barcodes/234567.png"),
+        Product(3, "345678", "34", "SUGAR", "Loose Sugar", "weight", 180.0, 0.0, 5.0, 25.5, "barcodes/345678.png")
     };
     assert(prodFile.saveProducts(initialProducts));
 
@@ -35,8 +36,9 @@ int main() {
 
     OrderFileHandler orderFiles("Test_Order.txt", "Test_OrderDetail.txt");
     BillFileHandler billFiles("Test_Bill.txt");
+    BillDetailFileHandler billDetailFiles("Test_BillDetail.txt");
 
-    BillingManager billingManager(productManager, orderManager, orderFiles, billFiles);
+    BillingManager billingManager(productManager, orderManager, orderFiles, billFiles, billDetailFiles);
 
     // 1. Create order and add multiple products (count + weight)
     assert(orderManager.createOrder("Ali Khan", "03001234567") == OrderResult::Success);
@@ -84,7 +86,12 @@ int main() {
     auto savedBills = billFiles.loadBills();
     assert(savedBills.size() == 1);
     assert(savedBills[0].getBillId() == generatedBill->getBillId());
-    assert(savedBills[0].getItems().size() == 2);
+    auto billWithItems = billingManager.findBillById(generatedBill->getBillId());
+    assert(billWithItems.has_value() && billWithItems->getItems().size() == 2);
+    assert(!savedBills[0].getBillDate().empty() && !savedBills[0].getBillTime().empty());
+    assert(savedBills[0].getAmountReceived() == 4500.0);
+    assert(savedBills[0].getBalanceReturned() == 397.5);
+    assert(billDetailFiles.findBillDetailsById(generatedBill->getBillId()).size() == 2);
 
     // 5. Verify inventory was deducted in Product.txt
     auto updatedRice = productManager.findByBarcode("123456");
@@ -104,7 +111,7 @@ int main() {
 
     {
         OrderManager orderManager2(catalog);
-        BillingManager billing2(productManager, orderManager2, orderFiles, billFiles);
+        BillingManager billing2(productManager, orderManager2, orderFiles, billFiles, billDetailFiles);
         assert(orderManager2.getHeldOrders().size() == 1);      // restored from Order.txt
         string heldId = orderManager2.getHeldOrders().begin()->first;
         assert(orderManager2.resumeOrder(heldId) == OrderResult::Success);
@@ -115,7 +122,7 @@ int main() {
     }
     {
         OrderManager orderManager3(catalog);
-        BillingManager billing3(productManager, orderManager3, orderFiles, billFiles);
+        BillingManager billing3(productManager, orderManager3, orderFiles, billFiles, billDetailFiles);
         assert(orderManager3.getHeldOrders().empty());          // does not come back
         assert(orderFiles.loadOrders().size() == 1);            // only the paid order remains
     }
@@ -124,13 +131,14 @@ int main() {
     assert(orderManager.createOrder("Preview Test") == OrderResult::Success);
     assert(orderManager.addProductToOrder("234567", 1.0) == OrderResult::Success);
     auto preview = billingManager.previewBill(*orderManager.getCurrentOrder());
-    assert(preview.has_value() && preview->getBillId().empty());
+    assert(preview.has_value() && preview->getBillId() == "000000000");
     assert(billingManager.cancelCurrentOrder() == BillingResult::Success);
 
     filesystem::remove("Test_Products.txt");
     filesystem::remove("Test_Order.txt");
     filesystem::remove("Test_OrderDetail.txt");
     filesystem::remove("Test_Bill.txt");
+    filesystem::remove("Test_BillDetail.txt");
 
     cout << "All BillingTest assertions passed successfully!\n";
     return 0;

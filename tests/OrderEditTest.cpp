@@ -54,8 +54,7 @@ static Order makeOrder(const std::string& id, const std::string& date, OrderStat
     o.addItem(OrderItem(1, "100001", 3));    // rice x3
     o.addItem(OrderItem(2, "200002", 2));    // sugar x2 (weight)
     o.setOrderStatus(status);
-    if (status == OrderStatus::Paid)
-        o.setPaymentDate(date);
+    if (status == OrderStatus::Paid) o.setPaymentDate(date);
     return o;
 }
 
@@ -153,6 +152,7 @@ int main() {
     CHECK(manager.removeProductFromOrder("200002") == OrderResult::Success);
     CHECK(manager.cancelOrder() == OrderResult::Success);                              // discards the edit
     CHECK(!manager.isEditing() && repo.orders["00000118"].getItemQuantity(2) == 1 && shop.stock["200002"] == 11);
+    // The approval remains valid because this edit was cancelled, not saved.
     CHECK(edits.editOrder("00000118", UserRole::Manager) == OrderResult::Success);
     CHECK(manager.removeProductFromOrder("200002") == OrderResult::Success);
     CHECK(edits.updateOrder() == OrderResult::Success);
@@ -215,7 +215,7 @@ int main() {
     // ---- deleting stored orders ----
     shop.stock["100001"] = 5; shop.stock["200002"] = 12;
     CHECK(edits.deleteOrder("00000101", UserRole::Manager) == OrderResult::OrderArchived);
-    CHECK(edits.deleteOrder("00000118", UserRole::Cashier) == OrderResult::ApprovalRequired);
+    CHECK(edits.deleteOrder("00000118", UserRole::Cashier) == OrderResult::NotAuthorized);
     CHECK(edits.deleteOrder("00000120", UserRole::Cashier) == OrderResult::Success);     // never deducted
     CHECK(shop.stock["100001"] == 5);
     CHECK(repo.orders.count("00000120") == 0);
