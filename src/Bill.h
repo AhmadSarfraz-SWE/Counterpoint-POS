@@ -2,7 +2,6 @@
 #include <string>
 #include <vector>
 
-using namespace std;
 
 // One product line of a bill, kept in memory for display / printing (not stored in Bill.txt;
 // the stored lines live in BillDetail.txt).

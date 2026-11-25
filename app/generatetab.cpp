@@ -1,4 +1,3 @@
-
 #include "generatetab.h"
 #include "Barcode_Encoder.h"
 
@@ -10,6 +9,8 @@
 #include <QRegularExpressionValidator>
 #include <QPainter>
 #include <QFileDialog>
+#include <QCoreApplication>
+#include <QDir>
 
 GenerateTab::GenerateTab(QWidget *parent)
     : QWidget(parent)
@@ -165,10 +166,16 @@ GenerateTab::GenerateTab(QWidget *parent)
     // Save barcode as PNG
     connect(saveButton, &QPushButton::clicked, this, [this]() {
 
+        const QString barcodeDirectory = QDir(QCoreApplication::applicationDirPath()).filePath("barcodes");
+        QDir().mkpath(barcodeDirectory);
+
+        // Suggest the generated barcode number as the file name (e.g. 123456.png)
+        const QString suggestedName = barcodeNumber->text() + ".png";
+
         QString path = QFileDialog::getSaveFileName(
             this,
             "Save Barcode",
-            "barcode.png",
+            QDir(barcodeDirectory).filePath(suggestedName),
             "PNG Image (*.png)"
             );
 

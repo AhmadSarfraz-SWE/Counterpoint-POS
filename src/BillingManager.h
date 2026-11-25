@@ -70,7 +70,7 @@ struct BillingResult {
 // Bill.txt and BillDetail.txt; if any step fails the earlier steps are undone.
 class BillingManager {
 public:
-    using Clock = function<time_t()>;
+    using Clock = std::function<std::time_t()>;
 
     static constexpr double kMaxSpecialDiscountPercent = 8.0;
 
@@ -111,7 +111,9 @@ public:
 
     void setPaymentDetails(double amount, PaymentMode mode, const string& merchant = "");
     bool validatePayment(const Order& order) const;
-    bool updatePaymentStatus(Bill& bill, const string& status) const;
+    bool updatePaymentStatus(Bill& bill, const std::string& status) const;
+
+    BillingResult finalizeBill(std::optional<Bill>& outBill);
 
     BillingResult finalizeBill(optional<Bill>& outBill);
     BillingResult holdCurrentOrder();
@@ -151,7 +153,7 @@ private:
     Clock clock_;
     const SeasonManager* seasonManager_ = nullptr;
 
-    unordered_set<string> usedBillIds_;
+    std::unordered_set<std::string> usedBillIds_;
     double paymentAmount_ = 0.0;
     PaymentMode paymentMode_ = PaymentMode::NotSet;
     string merchantName_;

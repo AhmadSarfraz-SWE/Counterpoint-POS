@@ -389,7 +389,6 @@ BillingResult BillingManager::finalizeBill(optional<Bill>& outBill) {
         usedBillIds_.erase(billId);
         return BillingResult::ProductNotFound;
     }
-
     Bill bill = move(*billOpt);
     updatePaymentStatus(bill, toString(OrderStatus::Paid));
 
