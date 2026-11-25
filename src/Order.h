@@ -28,6 +28,7 @@ public:
     // ---- header ----
     const std::string& getOrderId() const         { return orderId_; }
     const std::string& getOrderDate() const       { return date_; }
+    const std::string& getPaymentDate() const      { return paymentDate_; }
     const std::string& getOrderTime() const       { return time_; }
     const std::string& getCustomerName() const    { return customerName_; }
     const std::string& getCustomerContact() const { return customerContact_; }
@@ -40,6 +41,7 @@ public:
     void setCustomerContact(const std::string& c) { customerContact_ = c; }
     void setOrderStatus(OrderStatus s)            { status_ = s; }
     void setPayment(double amount, PaymentMode mode, const std::string& merchant);
+    void setPaymentDate(const std::string& date)   { paymentDate_ = date; }
 
     // A locked order (placed for billing) rejects item changes.
     void lock()           { locked_ = true; }
@@ -52,6 +54,7 @@ private:
 
     std::string orderId_;
     std::string date_;
+    std::string paymentDate_;
     std::string time_;
     std::string customerName_;
     std::string customerContact_;
