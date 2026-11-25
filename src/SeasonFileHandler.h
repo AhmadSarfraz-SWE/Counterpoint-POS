@@ -3,22 +3,19 @@
 #include <vector>
 #include "Season.h"
 
-using namespace std;
-
-// Reads and writes Seasons.txt (one season per line):
-//   SeasonId#StartDate#EndDate#DiscountPercentage#IsActive      e.g.  1#2026-12-01#2026-12-31#15.00#1
+// Reads and writes the required four space-separated season fields, ending in '#'.
 class SeasonFileHandler {
 public:
-    explicit SeasonFileHandler(string seasonFilePath = "Seasons.txt");
+    explicit SeasonFileHandler(std::string seasonFilePath = "Seasons.txt");
 
     bool isFileAvailable() const;
-    vector<Season> loadSeasons() const;
-    bool saveSeasons(const vector<Season>& seasons) const;
-    const string& filePath() const { return seasonFilePath_; }
+    std::vector<Season> loadSeasons() const;
+    bool saveSeasons(const std::vector<Season>& seasons) const;
+    const std::string& filePath() const { return seasonFilePath_; }
 
 private:
-    string formatLine(const Season& season) const;
-    bool parseLine(const string& rawLine, Season& out) const;
+    std::string formatLine(const Season& season) const;
+    bool parseLine(const std::string& rawLine, int generatedId, Season& out) const;
 
-    string seasonFilePath_;
+    std::string seasonFilePath_;
 };

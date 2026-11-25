@@ -1,5 +1,6 @@
 #include "BillDetailFileHandler.h"
 #include <fstream>
+#include <sstream>
 #include <utility>
 #include "HashFileUtil.h"
 
@@ -19,11 +20,11 @@ bool BillDetailFileHandler::validateBillDetail(const BillDetail& detail) const {
 
 string BillDetailFileHandler::formatLine(const BillDetail& detail) const {
     ostringstream oss;
-    oss << hashfile::encodeToken(detail.getBillId()) << '#'
-        << hashfile::encodeToken(detail.getProductAcronym()) << '#'
-        << hashfile::formatDouble(detail.getProductUnitPriceWithoutTax()) << '#'
-        << hashfile::formatQuantity(detail.getProductQuantity()) << '#'
-        << hashfile::formatDouble(detail.getDiscountOnBoughtProduct());
+    oss << hashfile::encodeToken(detail.getBillId()) << ' '
+        << hashfile::encodeToken(detail.getProductAcronym()) << ' '
+        << hashfile::formatDouble(detail.getProductUnitPriceWithoutTax()) << ' '
+        << hashfile::formatQuantity(detail.getProductQuantity()) << ' '
+        << hashfile::formatDouble(detail.getDiscountOnBoughtProduct()) << " #";
     return oss.str();
 }
 
@@ -36,7 +37,11 @@ bool BillDetailFileHandler::parseLine(const string& rawLine, BillDetail& out) co
         return false;
     }
 
-    vector<string> fields = hashfile::splitByHash(line);
+    if (!line.empty() && line.back() == '#') line.pop_back();
+    istringstream input(line);
+    vector<string> fields;
+    string field;
+    while (input >> field) fields.push_back(field);
     if (static_cast<int>(fields.size()) != kBillDetailFieldCount) {
         return false;
     }

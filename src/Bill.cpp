@@ -201,7 +201,7 @@ bool Bill::isValid() const {
     if (!hasValidNineDigitBillId()) {
         return false;
     }
-    if (orderId_.empty() || billPaymentStatus_.empty() || billDate_.empty() || billTime_.empty()) {
+    if (orderId_.empty() || billPaymentStatus_.empty()) {
         return false;
     }
     return isFiniteNonNegative(totalBillWithoutTax_)

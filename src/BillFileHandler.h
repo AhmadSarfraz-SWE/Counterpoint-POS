@@ -10,12 +10,13 @@ public:
     explicit BillFileHandler(std::string billFilePath = "Bill.txt");
 
     bool saveBill(const Bill& bill) const;
-    vector<Bill> loadBills() const;
-    optional<Bill> findBillById(const string& billId) const;
-    optional<Bill> findBillByOrderId(const string& orderId) const;
+    bool updateBill(const Bill& bill) const;
+    std::vector<Bill> loadBills() const;
+    std::optional<Bill> findBillById(const std::string& billId) const;
+    std::optional<Bill> findBillByOrderId(const std::string& orderId) const;
     // Removes one bill's row (used to undo a half-finished payment). true if nothing is left to remove.
-    bool removeBill(const string& billId) const;
-    const string& filePath() const { return billFilePath_; }
+    bool removeBill(const std::string& billId) const;
+    const std::string& filePath() const { return billFilePath_; }
     bool validateBillRecord(const Bill& bill) const;
     const std::string& billFilePath() const { return billFilePath_; }
 

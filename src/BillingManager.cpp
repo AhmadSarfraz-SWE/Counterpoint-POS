@@ -40,6 +40,19 @@ BillingManager::BillingManager(
     clock_(move(clock)) {
     for (const auto& existingBill : billFileHandler_.loadBills()) {
         registerExistingBillId(existingBill.getBillId());
+
+        // Previous Bill.txt rows stored product lines inline. Preserve those lines in
+        // BillDetail.txt once, so old bills continue to appear in item reports.
+        if (!existingBill.getItems().empty()
+            && billDetailFileHandler_.findBillDetailsById(existingBill.getBillId()).empty()) {
+            vector<BillDetail> migrated;
+            for (const BillItem& item : existingBill.getItems()) {
+                migrated.emplace_back(existingBill.getBillId(), item.productAcronym,
+                                      item.unitPriceWithoutTax, item.quantity,
+                                      item.discountPerUnit * item.quantity);
+            }
+            billDetailFileHandler_.saveBillDetails(migrated);
+        }
     }
     restoreSavedOrders();
 }
@@ -235,7 +248,10 @@ vector<BillItem> BillingManager::buildBillItems(const vector<BillDetail>& detail
 
 optional<Bill> BillingManager::withItems(optional<Bill> bill) const {
     if (bill) {
-        bill->setItems(buildBillItems(billDetailFileHandler_.findBillDetailsById(bill->getBillId())));
+        const auto details = billDetailFileHandler_.findBillDetailsById(bill->getBillId());
+        if (!details.empty()) {
+            bill->setItems(buildBillItems(details));
+        }
     }
     return bill;
 }
@@ -395,6 +411,11 @@ BillingResult BillingManager::finalizeBill(optional<Bill>& outBill) {
     Order completed = *current;
     const double payable = bill.getTotalPayableBill();
     completed.setPayment(payable, paymentMode_, merchantName_);
+    tm paidAt = toLocal(clock_());
+    char paymentDate[48];
+    snprintf(paymentDate, sizeof(paymentDate), "%02d-%02d-%04d",
+             paidAt.tm_mday, paidAt.tm_mon + 1, paidAt.tm_year + 1900);
+    completed.setPaymentDate(paymentDate);
     completed.setOrderStatus(OrderStatus::Paid);
     const string orderId = completed.getOrderId();
 
@@ -611,14 +632,14 @@ bool BillingManager::updateBillForEditedOrder(const Order& editedOrder) {
     }
     const auto oldBill = billFileHandler_.findBillById(rebuilt->getBillId());
 
-    if (!billFileHandler_.saveBill(*rebuilt)) {
+    if (!billFileHandler_.updateBill(*rebuilt)) {
         lastPersistenceErrorPath_ = "Bill.txt";
         return false;
     }
     if (!billDetailFileHandler_.updateBillDetails(rebuilt->getBillId(), newDetails)) {
         lastPersistenceErrorPath_ = "BillDetail.txt";
         if (oldBill) {
-            billFileHandler_.saveBill(*oldBill);   // undo
+            billFileHandler_.updateBill(*oldBill);   // undo
         }
         return false;
     }

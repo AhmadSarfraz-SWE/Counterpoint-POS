@@ -64,6 +64,9 @@ target_link_libraries(OrderProductAdapter PUBLIC OrderModule ProductModule)
 # Billing & File Management module (member 4) - plain C++, no Qt
 # ---------------------------------------------------------------------------
 add_library(BillingModule STATIC
+    src/AtomicFileUtil.h
+    src/HashFileUtil.h
+    src/DateUtil.h
     src/Bill.h
     src/Bill.cpp
     src/OrderFileHandler.h
@@ -82,8 +85,6 @@ add_library(BillingModule STATIC
     src/SeasonFileHandler.cpp
     src/SeasonManager.h
     src/SeasonManager.cpp
-    src/BillingManager.h
-    src/BillingManager.cpp
     src/ReportManager.h
     src/ReportManager.cpp
 )

@@ -1,12 +1,14 @@
 #include "SeasonFileHandler.h"
+#include <algorithm>
 #include <fstream>
+#include <sstream>
 #include <utility>
 #include "HashFileUtil.h"
 
 using namespace std;
 
 namespace {
-    constexpr int kSeasonFieldCount = 5;
+    constexpr int kSeasonFieldCount = 4;
 } // namespace
 
 SeasonFileHandler::SeasonFileHandler(string seasonFilePath)
@@ -20,15 +22,14 @@ bool SeasonFileHandler::isFileAvailable() const {
 
 string SeasonFileHandler::formatLine(const Season& season) const {
     ostringstream oss;
-    oss << season.getId() << '#'
-        << hashfile::encodeToken(season.getStartDate()) << '#'
-        << hashfile::encodeToken(season.getEndDate()) << '#'
-        << hashfile::formatDouble(season.getDiscountPercentage()) << '#'
-        << (season.isActive() ? 1 : 0);
+    oss << hashfile::encodeToken(season.getStartDate()) << ' '
+        << hashfile::encodeToken(season.getEndDate()) << ' '
+        << hashfile::formatDouble(season.getDiscountPercentage()) << ' '
+        << (season.isActive() ? "true" : "false") << " #";
     return oss.str();
 }
 
-bool SeasonFileHandler::parseLine(const string& rawLine, Season& out) const {
+bool SeasonFileHandler::parseLine(const string& rawLine, int generatedId, Season& out) const {
     string line = rawLine;
     if (!line.empty() && line.back() == '\r') {
         line.pop_back();
@@ -37,31 +38,39 @@ bool SeasonFileHandler::parseLine(const string& rawLine, Season& out) const {
         return false;
     }
 
-    vector<string> fields = hashfile::splitByHash(line);
+    if (!line.empty() && line.back() == '#') line.pop_back();
+    vector<string> fields;
+    int id = generatedId;
+    if (line.find('#') != string::npos) {
+        fields = hashfile::splitByHash(line);
+        if (fields.size() != 5) return false;
+        double parsedId = 0.0;
+        if (!hashfile::parseDouble(fields[0], parsedId) || parsedId < 1.0
+            || parsedId != static_cast<int>(parsedId)) return false;
+        id = static_cast<int>(parsedId);
+        fields.erase(fields.begin());
+    } else {
+        istringstream input(line);
+        string field;
+        while (input >> field) fields.push_back(field);
+    }
     if (static_cast<int>(fields.size()) != kSeasonFieldCount) {
         return false;
     }
 
-    double idValue = 0.0;
     double percent = 0.0;
-    double activeValue = 0.0;
-    if (!hashfile::parseDouble(fields[0], idValue)
-        || !hashfile::parseDouble(fields[3], percent)
-        || !hashfile::parseDouble(fields[4], activeValue)) {
+    if (!hashfile::parseDouble(fields[2], percent)) {
         return false;
     }
-    if (idValue < 1.0 || idValue != static_cast<int>(idValue)) {
-        return false;
-    }
-    if (activeValue != 0.0 && activeValue != 1.0) {
+    if (fields[3] != "true" && fields[3] != "false" && fields[3] != "1" && fields[3] != "0") {
         return false;
     }
 
-    Season candidate(static_cast<int>(idValue),
+    Season candidate(id,
+                     hashfile::decodeToken(fields[0]),
                      hashfile::decodeToken(fields[1]),
-                     hashfile::decodeToken(fields[2]),
                      percent,
-                     activeValue == 1.0);
+                     fields[3] == "true" || fields[3] == "1");
     if (!candidate.isValid()) {
         return false;
     }
@@ -76,10 +85,12 @@ vector<Season> SeasonFileHandler::loadSeasons() const {
         return seasons;
     }
     string line;
+    int nextId = 1;
     while (getline(in, line)) {
         Season parsed;
-        if (parseLine(line, parsed)) {
+        if (parseLine(line, nextId, parsed)) {
             seasons.push_back(parsed);
+            nextId = max(nextId, parsed.getId() + 1);
         }
     }
     return seasons;
@@ -89,7 +100,7 @@ bool SeasonFileHandler::saveSeasons(const vector<Season>& seasons) const {
     vector<string> lines;
     lines.reserve(seasons.size());
     for (const auto& season : seasons) {
-        if (!season.isValid()) {
+        if (!season.isValid() || season.getId() < 1) {
             return false;
         }
         lines.push_back(formatLine(season));

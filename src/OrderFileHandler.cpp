@@ -1,4 +1,5 @@
 #include "OrderFileHandler.h"
+#include "AtomicFileUtil.h"
 #include <cctype>
 #include <cstdio>
 #include <fstream>
@@ -60,7 +61,8 @@ string OrderFileHandler::formatOrderLine(const Order& order) const {
         << toString(order.getOrderStatus()) << " "
         << order.getPaymentAmount() << " "
         << toString(order.getPaymentMode()) << " "
-        << encodeToken(order.getMerchantName()) << " #";
+        << encodeToken(order.getMerchantName()) << " "
+        << (order.getPaymentDate().empty() ? "-" : order.getPaymentDate()) << " #";
     return out.str();
 }
 
@@ -91,7 +93,7 @@ bool OrderFileHandler::parseOrderLine(const string& rawLine, Order& out) const {
         t.push_back(word);
     }
 
-    if (t.size() != 9) {
+    if (t.size() != 9 && t.size() != 10) {
         return false;
     }
 
@@ -115,6 +117,8 @@ bool OrderFileHandler::parseOrderLine(const string& rawLine, Order& out) const {
     Order parsed(t[0], t[1], t[2], decodeToken(t[3]), decodeToken(t[4]));
     parsed.setOrderStatus(status);
     parsed.setPayment(paymentAmount, mode, decodeToken(t[8]));
+    if (t.size() == 10 && t[9] != "-")
+        parsed.setPaymentDate(t[9]);
     out = move(parsed);
     return true;
 }
@@ -152,30 +156,7 @@ bool OrderFileHandler::parseDetailLine(const string& rawLine, string& outOrderId
 }
 
 bool OrderFileHandler::writeLinesAtomic(const string& targetPath, const vector<string>& lines) const {
-    string tempPath = targetPath + ".tmp";
-    {
-        ofstream out(tempPath, ios::trunc);
-        if (!out.is_open()) {
-            return false;
-        }
-        for (const auto& l : lines) {
-            out << l << "\n";
-        }
-        out.flush();
-        const bool flushed = out.good();
-        out.close();
-        if (!flushed || out.fail()) {
-            remove(tempPath.c_str());
-            return false;
-        }
-    }
-
-    remove(targetPath.c_str());
-    if (rename(tempPath.c_str(), targetPath.c_str()) != 0) {
-        remove(tempPath.c_str());
-        return false;
-    }
-    return true;
+    return atomicfile::writeLines(targetPath, lines);
 }
 
 bool OrderFileHandler::saveOrder(const Order& order) const {

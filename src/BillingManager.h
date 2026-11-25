@@ -113,8 +113,6 @@ public:
     bool validatePayment(const Order& order) const;
     bool updatePaymentStatus(Bill& bill, const std::string& status) const;
 
-    BillingResult finalizeBill(std::optional<Bill>& outBill);
-
     BillingResult finalizeBill(optional<Bill>& outBill);
     BillingResult holdCurrentOrder();
     OrderResult resumeHeldOrder(const string& orderId);

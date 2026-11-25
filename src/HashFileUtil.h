@@ -10,6 +10,7 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include "AtomicFileUtil.h"
 
 namespace hashfile {
 
@@ -84,10 +85,14 @@ inline std::string encodeToken(const std::string& raw) {
             encoded += "%25";
         } else if (ch == '#') {
             encoded += "%23";
+        } else if (ch == '_') {
+            encoded += "%5F";
         } else if (ch == '\n') {
             encoded += "%0A";
         } else if (ch == '\r') {
             encoded += "%0D";
+        } else if (ch == ' ') {
+            encoded.push_back('_');
         } else {
             encoded.push_back(ch);
         }
@@ -103,38 +108,18 @@ inline std::string decodeToken(const std::string& token) {
             std::string hex = token.substr(i + 1, 2);
             if (hex == "25") { decoded.push_back('%'); i += 2; continue; }
             if (hex == "23") { decoded.push_back('#'); i += 2; continue; }
+            if (hex == "5F" || hex == "5f") { decoded.push_back('_'); i += 2; continue; }
             if (hex == "0A" || hex == "0a") { decoded.push_back('\n'); i += 2; continue; }
             if (hex == "0D" || hex == "0d") { decoded.push_back('\r'); i += 2; continue; }
         }
-        decoded.push_back(token[i]);
+        decoded.push_back(token[i] == '_' ? ' ' : token[i]);
     }
     return decoded;
 }
 
 // Writes to "<path>.tmp" and renames, so a crash never leaves a half-written file.
 inline bool writeLinesAtomic(const std::string& targetPath, const std::vector<std::string>& lines) {
-    const std::string tempPath = targetPath + ".tmp";
-    {
-        std::ofstream out(tempPath, std::ios::out | std::ios::trunc);
-        if (!out.is_open()) {
-            return false;
-        }
-        for (const auto& line : lines) {
-            out << line << '\n';
-        }
-        out.flush();
-        if (!out.good()) {
-            out.close();
-            std::remove(tempPath.c_str());
-            return false;
-        }
-    }
-    std::remove(targetPath.c_str());
-    if (std::rename(tempPath.c_str(), targetPath.c_str()) != 0) {
-        std::remove(tempPath.c_str());
-        return false;
-    }
-    return true;
+    return atomicfile::writeLines(targetPath, lines);
 }
 
 } // namespace hashfile
