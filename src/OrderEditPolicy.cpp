@@ -24,5 +24,5 @@ bool OrderEditPolicy::isWithinEditPeriod(const std::string& paymentDate, std::ti
 }
 
 bool OrderEditPolicy::isWithinEditPeriod(const Order& order, std::time_t now) const {
-    return isWithinEditPeriod(order.getOrderDate(), now);
+    return isWithinEditPeriod(order.getPaymentDate(), now);
 }
