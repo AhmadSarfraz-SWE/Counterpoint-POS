@@ -11,7 +11,7 @@ public:
     // paymentDate is "DD-MM-YYYY". True if 0..editPeriodDays whole days have passed.
     // Unparsable or future dates are not editable.
     bool isWithinEditPeriod(const std::string& paymentDate, std::time_t now) const;
-    // Payment happens when the order is billed, so the order date is used as the payment date.
+    // Uses the order's persisted payment date, not its creation date.
     bool isWithinEditPeriod(const Order& order, std::time_t now) const;
 
 private:

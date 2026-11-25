@@ -67,8 +67,10 @@ int main() {
 
     const std::time_t now = at(22, 11, 2026);
     FakeRepository repo;
-    repo.orders["00000118"] = makeOrder("00000118", "18-11-2026", OrderStatus::Paid);        // 4 days ago
-    repo.orders["00000112"] = makeOrder("00000112", "12-11-2026", OrderStatus::Paid);        // 10 days ago
+    repo.orders["00000118"] = makeOrder("00000118", "01-11-2026", OrderStatus::Paid);        // created earlier, paid 4 days ago
+    repo.orders["00000118"].setPaymentDate("18-11-2026");
+    repo.orders["00000112"] = makeOrder("00000112", "01-11-2026", OrderStatus::Paid);        // paid 10 days ago
+    repo.orders["00000112"].setPaymentDate("12-11-2026");
     repo.orders["00000120"] = makeOrder("00000120", "20-11-2026", OrderStatus::InProgress);
     repo.orders["00000101"] = makeOrder("00000101", "01-11-2026", OrderStatus::Archived);
 
@@ -85,6 +87,8 @@ int main() {
     CHECK(!policy.isWithinEditPeriod("23-11-2026", now));      // future
     CHECK(!policy.isWithinEditPeriod("31-02-2026", now));      // not a real date
     CHECK(!policy.isWithinEditPeriod("garbage", now));
+    CHECK(policy.isWithinEditPeriod(repo.orders["00000118"], now));  // payment date controls, not creation date
+    CHECK(!policy.isWithinEditPeriod(repo.orders["00000112"], now));
 
     // ---- finding / loading ----
     CHECK(edits.findOrderById("00000118").has_value());
@@ -141,6 +145,7 @@ int main() {
     CHECK(edits.editOrder("00000118", UserRole::Cashier) == OrderResult::ApprovalRequired);
 
     // ---- removing a product returns its stock; cancelling an edit changes nothing ----
+    CHECK(edits.editOrder("00000118", UserRole::Manager) == OrderResult::ApprovalRequired);
     CHECK(edits.requestEditApproval("00000118") == OrderResult::Success);
     CHECK(edits.approveOrderEdit("00000118", UserRole::Manager) == OrderResult::Success);
     CHECK(edits.editOrder("00000118", UserRole::Manager) == OrderResult::Success);
