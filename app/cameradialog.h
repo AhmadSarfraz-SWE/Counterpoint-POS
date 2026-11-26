@@ -3,15 +3,15 @@
 
 #include <QDialog>
 #include <QImage>
-#include <QElapsedTimer>
-#include <thread>
 
 class QCamera;
+class QImageCapture;
 class QLabel;
 class QMediaCaptureSession;
+class QPushButton;
 class QVideoWidget;
 
-// Shows a live camera preview and closes when a barcode is decoded.
+// Shows the live camera preview and a Capture button.
 // Usage (in the Read tab):
 //     CameraDialog dialog(this);
 //     if (dialog.exec() == QDialog::Accepted) {
@@ -25,18 +25,17 @@ public:
     explicit CameraDialog(QWidget *parent = nullptr);
     ~CameraDialog() override;
 
-    // The frame in which a barcode was decoded. Empty if the dialog was closed.
+    // The captured picture. Empty if the user closed the dialog without capturing.
     QImage capturedImage() const;
 
 private:
     QCamera *m_camera = nullptr;
+    QImageCapture *m_capture = nullptr;
     QMediaCaptureSession *m_session = nullptr;
     QVideoWidget *m_video = nullptr;
+    QPushButton *m_captureButton = nullptr;
     QLabel *m_status = nullptr;
     QImage m_image;
-    QElapsedTimer m_scanThrottle;
-    bool m_scanInProgress = false;
-    std::thread m_scanThread;
 };
 
 #endif // CAMERADIALOG_H
