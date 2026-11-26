@@ -169,7 +169,15 @@ int main() {
     CHECK(edits.updateOrder() == OrderResult::NoEditSession);
 
     // ---- in-progress order: editable by a cashier, stock untouched; hook can refresh the payment amount ----
-    edits.setBeforeSaveHook([](Order& o) { o.setPayment(999.0, o.getPaymentMode(), o.getMerchantName()); });
+    edits.setBeforeSaveHook([](Order& o) {
+        o.setPayment(
+            999.0,
+            o.getPaymentMode(),
+            o.getMerchantName()
+            );
+
+        return true;
+    });
     CHECK(edits.editOrder("00000120", UserRole::Cashier) == OrderResult::Success);
     CHECK(manager.addProductToOrder("100001", 1) == OrderResult::Success);
     CHECK(edits.updateOrder() == OrderResult::Success);

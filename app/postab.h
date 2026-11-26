@@ -1,9 +1,12 @@
+
 #ifndef POSTAB_H
 #define POSTAB_H
 
 #include <QWidget>
 #include <QString>
+#include <string>
 
+class CredentialStore;
 class BillingManager;
 class ProductManager;
 class OrderManager;
@@ -19,9 +22,13 @@ class QComboBox;
 class PosTab : public QWidget
 {
     Q_OBJECT
+
 public:
-    PosTab(ProductManager &products, OrderManager &orders,
-           BillingManager &billing, OrderFileHandler &orderFiles,
+    PosTab(ProductManager &products,
+           OrderManager &orders,
+           BillingManager &billing,
+           OrderFileHandler &orderFiles,
+           CredentialStore &credentialStore,
            const QString &dataDirectory,
            QWidget *parent = nullptr);
 
@@ -40,6 +47,7 @@ private:
     void holdOrder();
     void resumeOrder();
     void completePayment();
+
     void setStatus(const QString &message, bool error = false);
     bool persistOrder(const Order &order);
     bool reopenPlacedOrder();
@@ -48,21 +56,29 @@ private:
     OrderManager &orders_;
     BillingManager &billing_;
     OrderFileHandler &orderFiles_;
+
     QString dataDirectory_;
+
     QLineEdit *barcodeInput_ = nullptr;
     QLineEdit *customerName_ = nullptr;
     QLineEdit *customerContact_ = nullptr;
+
     QComboBox *merchantName_ = nullptr;
+
     QDoubleSpinBox *quantityInput_ = nullptr;
     QDoubleSpinBox *paymentInput_ = nullptr;
+
     QComboBox *paymentMode_ = nullptr;
+
     QTableWidget *cartTable_ = nullptr;
+
     QLabel *productInfo_ = nullptr;
     QLabel *subtotalLabel_ = nullptr;
     QLabel *taxLabel_ = nullptr;
     QLabel *discountLabel_ = nullptr;
     QLabel *payableLabel_ = nullptr;
     QLabel *statusLabel_ = nullptr;
+
     QPushButton *addButton_ = nullptr;
     QPushButton *placeButton_ = nullptr;
     QPushButton *paymentButton_ = nullptr;

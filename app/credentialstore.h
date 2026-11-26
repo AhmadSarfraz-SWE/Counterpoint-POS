@@ -23,13 +23,13 @@ public:
 
     bool authenticate(UserRole role, const QString &password) const;
 
-    bool changeManagerPassword(
+    bool changePassword(
+        UserRole role,
         const QString &currentPassword,
         const QString &newPassword,
         const QString &confirmation,
         QString &error
-    );
-
+        );
 private:
     struct PasswordRecord {
         QByteArray salt;

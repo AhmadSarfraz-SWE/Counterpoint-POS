@@ -183,7 +183,8 @@ bool CredentialStore::authenticate(
     return enteredHash == record.hash;
 }
 
-bool CredentialStore::changeManagerPassword(
+bool CredentialStore::changePassword(
+    UserRole role,
     const QString &currentPassword,
     const QString &newPassword,
     const QString &confirmation,
@@ -196,8 +197,11 @@ bool CredentialStore::changeManagerPassword(
         return false;
     }
 
-    if (hashPassword(currentPassword, manager.salt) != manager.hash) {
-        error = "Current Manager password is incorrect.";
+    PasswordRecord &record =
+        (role == UserRole::Manager) ? manager : cashier;
+
+    if (hashPassword(currentPassword, record.salt) != record.hash) {
+        error = "Current password is incorrect.";
         return false;
     }
 
@@ -209,15 +213,24 @@ bool CredentialStore::changeManagerPassword(
         return false;
     }
 
-    for (int i = 0; i < SALT_SIZE; ++i) {
-        manager.salt[i] =
-            static_cast<char>(QRandomGenerator::system()->bounded(256));
+    if (newPassword == currentPassword) {
+        error = "New password must be different from current password.";
+        return false;
     }
 
-    manager.hash = hashPassword(newPassword, manager.salt);
+    record.salt = QByteArray(SALT_SIZE, 0);
+
+    for (int i = 0; i < SALT_SIZE; ++i) {
+        record.salt[i] =
+            static_cast<char>(
+                QRandomGenerator::system()->bounded(256)
+                );
+    }
+
+    record.hash = hashPassword(newPassword, record.salt);
 
     if (!saveRecords(manager, cashier)) {
-        error = "Could not save the new Manager password.";
+        error = "Could not save the new password.";
         return false;
     }
 

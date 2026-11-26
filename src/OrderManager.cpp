@@ -161,18 +161,31 @@ OrderResult OrderManager::cancelOrder() {
 // ---------------------------------------------------------------------------
 // Edit session
 // ---------------------------------------------------------------------------
-OrderResult OrderManager::beginEdit(const Order& order) {
-    if (isEditing()) return OrderResult::EditSessionActive;
-    if (current_ && !current_->getItems().empty()) return OrderResult::OrderAlreadyActive;
-    if (order.getOrderId().empty()) return OrderResult::OrderNotFound;
+OrderResult OrderManager::beginEdit(const Order& order)
+{
+    if (isEditing())
+        return OrderResult::EditSessionActive;
+
+    if (order.getOrderId().empty())
+        return OrderResult::OrderNotFound;
+
+    // Preserve the current POS order instead of rejecting the edit.
+    if (current_) {
+        suspendedCurrent_ = std::move(current_);
+        current_.reset();
+    }
 
     editOriginal_ = order;
+
     Order working = order;
-    working.setOrderStatus(OrderStatus::InProgress);   // lets the normal add/remove/update work
+    working.setOrderStatus(OrderStatus::InProgress);
     working.unlock();
+
     current_ = std::move(working);
-    held_.erase(order.getOrderId());                   // it is being edited, not waiting on hold
+
+    held_.erase(order.getOrderId());
     idGenerator_.registerExistingId(order.getOrderId());
+
     return OrderResult::Success;
 }
 
@@ -183,20 +196,51 @@ std::optional<Order> OrderManager::getEditedOrder() const {
     edited.unlock();
     return edited;
 }
+OrderResult OrderManager::finishEdit()
+{
+    if (!isEditing())
+        return OrderResult::NoEditSession;
 
-OrderResult OrderManager::finishEdit() {
     auto edited = getEditedOrder();
-    if (!edited) return OrderResult::NoEditSession;
-    if (edited->getOrderStatus() == OrderStatus::OnHold) restoreHeldOrder(*edited);   // back on the hold list
+
+    if (!edited)
+        return OrderResult::NoEditSession;
+
+    // Restore held-order tracking if the original order was on hold.
+    if (editOriginal_->getOrderStatus() == OrderStatus::OnHold) {
+        held_[edited->getOrderId()] = *edited;
+    }
+
     current_.reset();
     editOriginal_.reset();
+
+    // Restore the POS order that was active before editing.
+    if (suspendedCurrent_) {
+        current_ = std::move(suspendedCurrent_);
+        suspendedCurrent_.reset();
+    }
+
     return OrderResult::Success;
 }
 
-OrderResult OrderManager::abortEdit() {
-    if (!editOriginal_) return OrderResult::NoEditSession;
-    if (editOriginal_->getOrderStatus() == OrderStatus::OnHold) restoreHeldOrder(*editOriginal_);
+OrderResult OrderManager::abortEdit()
+{
+    if (!isEditing())
+        return OrderResult::NoEditSession;
+
+    // Restore the original held order if it was being edited.
+    if (editOriginal_->getOrderStatus() == OrderStatus::OnHold) {
+        held_[editOriginal_->getOrderId()] = *editOriginal_;
+    }
+
     current_.reset();
     editOriginal_.reset();
+
+    // Restore the untouched POS order.
+    if (suspendedCurrent_) {
+        current_ = std::move(suspendedCurrent_);
+        suspendedCurrent_.reset();
+    }
+
     return OrderResult::Success;
 }

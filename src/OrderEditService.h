@@ -28,7 +28,7 @@ public:
     using Clock = std::function<std::time_t()>;
     // Runs on a copy of the edited order just before it is saved, e.g. to refresh the payment
     // amount from BillingManager. It must not change the items (stock was computed from them).
-    using BeforeSaveHook = std::function<void(Order&)>;
+    using BeforeSaveHook = std::function<bool(Order&)>;
 
     OrderEditService(OrderManager& manager,
                      IOrderRepository& repository,
@@ -42,7 +42,8 @@ public:
     std::optional<Order> loadOrder(const std::string& orderId) const;      // from storage, with its items
     OrderResult validateOrderEdit(const Order& order, UserRole role) const;
     OrderResult editOrder(const std::string& orderId, UserRole role);      // opens it on the OrderManager
-    OrderResult updateOrder();                                             // saves the modifications
+    OrderResult updateOrder();
+OrderResult cancelEdit();    // saves the modifications
     void setBeforeSaveHook(BeforeSaveHook hook) { beforeSave_ = std::move(hook); }
 
     // ---- B. paid order editing ----
