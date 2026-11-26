@@ -61,6 +61,9 @@ target_link_libraries(OrderProductAdapter PUBLIC OrderModule ProductModule)
 # Billing & File Management module (member 4) - plain C++, no Qt
 # ---------------------------------------------------------------------------
 add_library(BillingModule STATIC
+    src/AtomicFileUtil.h
+    src/HashFileUtil.h
+    src/DateUtil.h
     src/Bill.h
     src/Bill.cpp
     src/OrderFileHandler.h
@@ -69,6 +72,18 @@ add_library(BillingModule STATIC
     src/BillFileHandler.cpp
     src/BillingManager.h
     src/BillingManager.cpp
+    src/BillDetail.h
+    src/BillDetail.cpp
+    src/BillDetailFileHandler.h
+    src/BillDetailFileHandler.cpp
+    src/Season.h
+    src/Season.cpp
+    src/SeasonFileHandler.h
+    src/SeasonFileHandler.cpp
+    src/SeasonManager.h
+    src/SeasonManager.cpp
+    src/ReportManager.h
+    src/ReportManager.cpp
 )
 target_include_directories(BillingModule PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(BillingModule PUBLIC ProductModule OrderModule)

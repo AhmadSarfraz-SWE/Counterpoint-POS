@@ -109,7 +109,9 @@ int main(int argc, char **argv)
                         && std::abs(order.getItems().front().getQuantity() - 2.0) < 1e-9;
                 });
             require(heldIt != persistedOrders.end(), "Held order/items were not restored from disk");
-            require(orders.restoreHeldOrder(*heldIt), "OrderManager rejected restored held order");
+            // BillingManager may already have restored this on-hold order while loading.
+            if (orders.getHeldOrders().count(orderId) == 0)
+                require(orders.restoreHeldOrder(*heldIt), "OrderManager rejected restored held order");
             require(orders.getHeldOrders().count(orderId) == 1,
                     "Restored order is not in the Resume held list");
             require(orders.resumeOrder(orderId) == OrderResult::Success,

@@ -29,12 +29,12 @@ BillDialog::BillDialog(const Bill &bill, const Order &order,
 
     auto *metadata = new QLabel(
         QString("<b>Bill ID</b> %1 &nbsp;&nbsp; <b>Order ID</b> %2<br>"
-                "<b>Customer</b> %3<br><b>Date</b> %4 &nbsp;&nbsp; <b>Time</b> %5")
+                "<b>Customer</b> %3<br><b>Bill date</b> %4 &nbsp;&nbsp; <b>Bill time</b> %5")
             .arg(QString::fromStdString(bill_.getBillId()))
             .arg(QString::fromStdString(order_.getOrderId()))
             .arg(QString::fromStdString(bill_.getCustomerName().empty() ? "Walk-in customer" : bill_.getCustomerName()))
-            .arg(QString::fromStdString(order_.getOrderDate()))
-            .arg(QString::fromStdString(order_.getOrderTime())), this);
+            .arg(QString::fromStdString(bill_.getBillDate()))
+            .arg(QString::fromStdString(bill_.getBillTime())), this);
     metadata->setTextFormat(Qt::RichText);
     layout->addWidget(metadata);
 
@@ -63,16 +63,21 @@ BillDialog::BillDialog(const Bill &bill, const Order &order,
     }
     layout->addWidget(itemsTable_, 1);
 
-    QString totalsText = QString("Subtotal: PKR %1<br>Total tax: PKR %2<br>Total discount: PKR %3<br>"
-                                 "<b>Total payable: PKR %4</b><br>Payment status: %5")
+    QString totalsText = QString("Subtotal: PKR %1<br>Total tax: PKR %2<br>Product discounts: PKR %3<br>"
+                                 "Seasonal discount: PKR %4<br>Special discount: PKR %5<br>"
+                                 "<b>Total payable: PKR %6</b><br>Amount received: PKR %7<br>"
+                                 "Balance returned: PKR %8<br>Payment status: %9")
                              .arg(bill_.getTotalWithoutTax(), 0, 'f', 2)
                              .arg(bill_.getTotalTax(), 0, 'f', 2)
-                             .arg(bill_.getTotalDiscount(), 0, 'f', 2)
+                             .arg(std::max(0.0, bill_.getTotalDiscount()
+                                                   - bill_.getSeasonalDiscount()
+                                                   - bill_.getSpecialDiscount()), 0, 'f', 2)
+                             .arg(bill_.getSeasonalDiscount(), 0, 'f', 2)
+                             .arg(bill_.getSpecialDiscount(), 0, 'f', 2)
                              .arg(bill_.getTotalPayable(), 0, 'f', 2)
+                             .arg(bill_.getAmountReceived(), 0, 'f', 2)
+                             .arg(bill_.getBalanceReturned(), 0, 'f', 2)
                              .arg(QString::fromStdString(bill_.getPaymentStatus()));
-    if (order_.getPaymentMode() == PaymentMode::Cash)
-        totalsText += QString("<br>Change due: PKR %1")
-                          .arg(std::max(0.0, order_.getPaymentAmount() - bill_.getTotalPayable()), 0, 'f', 2);
     if (order_.getPaymentMode() != PaymentMode::NotSet) {
         totalsText += QString("<br>Paid by: %1").arg(QString::fromStdString(toString(order_.getPaymentMode())));
         if (!order_.getMerchantName().empty())
@@ -93,12 +98,12 @@ BillDialog::BillDialog(const Bill &bill, const Order &order,
 
 QString BillDialog::printableText() const
 {
-    QString text = QString("<h1>Counterpoint · Retail POS</h1><p>Bill %1 · Order %2<br>Customer: %3<br>Date: %4 %5</p><table border='1' cellspacing='0' cellpadding='5'><tr><th>Product</th><th>Unit price</th><th>Discount</th><th>Qty</th><th>Tax</th><th>Line total</th></tr>")
+    QString text = QString("<h1>Counterpoint · Retail POS</h1><p>Bill %1 · Order %2<br>Customer: %3<br>Bill date: %4<br>Bill time: %5</p><table border='1' cellspacing='0' cellpadding='5'><tr><th>Product</th><th>Unit price</th><th>Discount</th><th>Qty</th><th>Tax</th><th>Line total</th></tr>")
                        .arg(QString::fromStdString(bill_.getBillId()))
                        .arg(QString::fromStdString(order_.getOrderId()))
                        .arg(QString::fromStdString(bill_.getCustomerName()))
-                       .arg(QString::fromStdString(order_.getOrderDate()))
-                       .arg(QString::fromStdString(order_.getOrderTime()));
+                       .arg(QString::fromStdString(bill_.getBillDate()))
+                       .arg(QString::fromStdString(bill_.getBillTime()));
     for (const auto &item : bill_.getItems()) {
         const auto product = products_.findByBarcode(item.barcode);
         const QString name = product ? QString::fromStdString(product->getName())
@@ -111,15 +116,20 @@ QString BillDialog::printableText() const
                     .arg(item.getLineTax(), 0, 'f', 2)
                     .arg(std::max(0.0, item.getLinePayable()), 0, 'f', 2);
     }
-    text += QString("</table><p>Subtotal: PKR %1<br>Tax: PKR %2<br>Discount: PKR %3<br><b>Total payable: PKR %4</b><br>Payment status: %5</p>")
+    text += QString("</table><p>Subtotal: PKR %1<br>Tax: PKR %2<br>Product discounts: PKR %3<br>"
+                    "Seasonal discount: PKR %4<br>Special discount: PKR %5<br><b>Total payable: PKR %6</b><br>"
+                    "Amount received: PKR %7<br>Balance returned: PKR %8<br>Payment status: %9</p>")
                 .arg(bill_.getTotalWithoutTax(), 0, 'f', 2)
                 .arg(bill_.getTotalTax(), 0, 'f', 2)
-                .arg(bill_.getTotalDiscount(), 0, 'f', 2)
+                .arg(std::max(0.0, bill_.getTotalDiscount()
+                                      - bill_.getSeasonalDiscount()
+                                      - bill_.getSpecialDiscount()), 0, 'f', 2)
+                .arg(bill_.getSeasonalDiscount(), 0, 'f', 2)
+                .arg(bill_.getSpecialDiscount(), 0, 'f', 2)
                 .arg(bill_.getTotalPayable(), 0, 'f', 2)
+                .arg(bill_.getAmountReceived(), 0, 'f', 2)
+                .arg(bill_.getBalanceReturned(), 0, 'f', 2)
                 .arg(QString::fromStdString(bill_.getPaymentStatus()));
-    if (order_.getPaymentMode() == PaymentMode::Cash)
-        text += QString("<p>Change due: PKR %1</p>")
-                    .arg(std::max(0.0, order_.getPaymentAmount() - bill_.getTotalPayable()), 0, 'f', 2);
     if (order_.getPaymentMode() != PaymentMode::NotSet) {
         text += QString("<p>Paid by: %1").arg(QString::fromStdString(toString(order_.getPaymentMode())));
         if (!order_.getMerchantName().empty())

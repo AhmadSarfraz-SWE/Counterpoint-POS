@@ -63,4 +63,5 @@ private:
     OrderEditPolicy policy_;
     Clock clock_;
     BeforeSaveHook beforeSave_;
+    std::optional<UserRole> activeEditRole_;
 };
