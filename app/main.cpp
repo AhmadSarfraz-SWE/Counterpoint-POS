@@ -3,7 +3,8 @@
 #include <QDir>
 #include <QStandardPaths>
 #include <QMessageBox>
-
+#include <QDebug>
+#include <QFile>
 #include "mainwindow.h"
 #include "credentialstore.h"
 
@@ -32,6 +33,9 @@ int main(int argc, char *argv[])
         QDir(appDataPath).filePath("credentials.txt");
 
     CredentialStore credentialStore(credentialsPath);
+    qDebug() << "App Data Path:" << appDataPath;
+    qDebug() << "Credentials Path:" << credentialsPath;
+    qDebug() << "File Exists:" << QFile::exists(credentialsPath);
 
     MainWindow window(credentialStore);
     window.show();
