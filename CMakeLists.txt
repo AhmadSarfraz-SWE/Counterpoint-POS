@@ -119,8 +119,27 @@ endfunction()
 # ---------------------------------------------------------------------------
 qt_add_executable(BarcodeReader
     app/main.cpp
+
+    # Main window
     app/mainwindow.h
     app/mainwindow.cpp
+
+    # Login and authentication
+    app/userrole.h
+    app/credentialstore.h
+    app/credentialstore.cpp
+    app/logindialog.h
+    app/logindialog.cpp
+
+    # Manager workspace
+    app/dashboardtab.h
+    app/dashboardtab.cpp
+    app/inventorytab.h
+    app/inventorytab.cpp
+    app/categorytab.h
+    app/categorytab.cpp
+
+    # Existing POS
     app/postab.h
     app/postab.cpp
     app/billdialog.h
@@ -133,7 +152,16 @@ qt_add_executable(BarcodeReader
     app/readtab.cpp
     app/cameradialog.h
     app/cameradialog.cpp
-
+    app/orderstab.h
+    app/orderstab.cpp
+    app/editapprovalstab.h
+    app/editapprovalstab.cpp
+    app/ProductTab.h
+    app/ProductTab.cpp
+    app/SeasonTab.h
+    app/SeasonTab.cpp
+    app/ReportsTab.h
+    app/ReportsTab.cpp
     # Core logic (member 2)
     src/Barcode_Encoder.cpp
     src/Barcode_Encoder.h

@@ -71,7 +71,7 @@ private:
     bool hasActiveOrder() const { return current_.has_value(); }
     // Quantity of a product that stock has already been deducted for (paid order being edited).
     double alreadyDeducted(int productId) const;
-
+std::optional<Order> suspendedCurrent_;
     const IProductCatalog& catalog_;
     OrderIdGenerator idGenerator_;
     Clock clock_;

@@ -1,43 +1,70 @@
 #include "OrderEditService.h"
 #include <utility>
 
-OrderEditService::OrderEditService(OrderManager& manager, IOrderRepository& repository,
-                                   EditApprovalRegistry& approvals, OrderStockService* stock,
-                                   OrderEditPolicy policy, Clock clock)
-    : manager_(manager), repository_(repository), approvals_(approvals),
-      stock_(stock), policy_(policy), clock_(std::move(clock)) {}
 
-// ---------------------------------------------------------------------------
-// A. existing order editing
-// ---------------------------------------------------------------------------
-std::optional<Order> OrderEditService::loadOrder(const std::string& orderId) const {
+OrderEditService::OrderEditService(
+    OrderManager& manager,
+    IOrderRepository& repository,
+    EditApprovalRegistry& approvals,
+    OrderStockService* stock,
+    OrderEditPolicy policy,
+    Clock clock
+    )
+    : manager_(manager),
+    repository_(repository),
+    approvals_(approvals),
+    stock_(stock),
+    policy_(policy),
+    clock_(std::move(clock))
+{
+}
+
+// Load an order directly from storage.
+std::optional<Order> OrderEditService::loadOrder(
+    const std::string& orderId
+    ) const
+{
     return repository_.findOrderById(orderId);
 }
 
-std::optional<Order> OrderEditService::findOrderById(const std::string& orderId) const {
+// Find an order in held orders first, then storage.
+std::optional<Order> OrderEditService::findOrderById(
+    const std::string& orderId
+    ) const
+{
     const auto& held = manager_.getHeldOrders();
+
     auto it = held.find(orderId);
-    if (it != held.end()) return it->second;     // the in-memory held order is the newest copy
+
+    if (it != held.end())
+        return it->second;
+
     return loadOrder(orderId);
 }
 
-OrderResult OrderEditService::validateOrderEdit(const Order& order, UserRole) const {
+OrderResult OrderEditService::validateOrderEdit(const Order& order, UserRole role) const
+{
+    (void)role; // Both Cashier and Manager have the same editing permission.
+
     switch (order.getOrderStatus()) {
-        case OrderStatus::InProgress:
-        case OrderStatus::OnHold:   return OrderResult::Success;
-        case OrderStatus::Archived: return OrderResult::OrderArchived;
-        case OrderStatus::Paid:     break;
+    case OrderStatus::InProgress:
+    case OrderStatus::OnHold:
+        return OrderResult::Success;
+
+    case OrderStatus::Archived:
+        return OrderResult::OrderArchived;
+
+    case OrderStatus::Paid:
+        // Both Cashier and Manager can edit paid orders within seven days.
+        if (policy_.isWithinEditPeriod(order, clock_()))
+            return OrderResult::Success;
+
+        return OrderResult::EditPeriodExpired;
     }
 
-    if (!policy_.isWithinEditPeriod(order, clock_())) return OrderResult::EditPeriodExpired;
-    switch (approvals_.stateOf(order.getOrderId())) {
-        case ApprovalState::Approved: return OrderResult::Success;
-        case ApprovalState::Pending:  return OrderResult::ApprovalPending;
-        case ApprovalState::Rejected: return OrderResult::ApprovalRejected;
-        case ApprovalState::None:     break;
-    }
-    return OrderResult::ApprovalRequired;
+    return OrderResult::NotAuthorized;
 }
+
 
 OrderResult OrderEditService::editOrder(const std::string& orderId, UserRole role) {
     if (manager_.isEditing()) return OrderResult::EditSessionActive;
@@ -69,13 +96,26 @@ OrderResult OrderEditService::updateOrder() {
         return OrderResult::StockUpdateFailed;
 
     Order toSave = *edited;
-    if (beforeSave_) beforeSave_(toSave);
 
-    if (!repository_.saveOrder(toSave)) {
-        if (adjustStock) stock_->applyEdit(edited->getItems(), original->getItems());   // undo
+    if (beforeSave_ && !beforeSave_(toSave)) {
+        if (adjustStock)
+            stock_->applyEdit(edited->getItems(), original->getItems());
+
         return OrderResult::SaveFailed;
     }
 
+    if (!repository_.saveOrder(toSave)) {
+        // Restore the original bill if the order could not be saved.
+        if (beforeSave_) {
+            Order rollbackOrder = *original;
+            beforeSave_(rollbackOrder);
+        }
+
+        if (adjustStock)
+            stock_->applyEdit(edited->getItems(), original->getItems());
+
+        return OrderResult::SaveFailed;
+    }
     approvals_.consume(edited->getOrderId());    // one approval = one edit
     const OrderResult result = manager_.finishEdit();
     activeEditRole_.reset();
@@ -88,21 +128,35 @@ OrderResult OrderEditService::updateOrder() {
 bool OrderEditService::isWithinEditPeriod(const Order& order) const {
     return policy_.isWithinEditPeriod(order, clock_());
 }
+OrderResult OrderEditService::cancelEdit()
+{
+    if (!manager_.isEditing())
+        return OrderResult::NoEditSession;
 
+    const OrderResult result = manager_.abortEdit();
+
+    if (result == OrderResult::Success)
+        activeEditRole_.reset();
+
+    return result;
+}
 OrderResult OrderEditService::requestEditApproval(const std::string& orderId) {
     auto order = findOrderById(orderId);
-    if (!order) return OrderResult::OrderNotFound;
-    if (order->getOrderStatus() != OrderStatus::Paid)
-        return order->getOrderStatus() == OrderStatus::Archived
-            ? OrderResult::OrderArchived : OrderResult::ApprovalNotNeeded;
-    if (!isWithinEditPeriod(*order)) return OrderResult::EditPeriodExpired;
 
-    switch (approvals_.stateOf(orderId)) {
-        case ApprovalState::Pending:  return OrderResult::ApprovalPending;
-        case ApprovalState::Approved: return OrderResult::Success;      // already approved
-        default: break;                                                  // none or rejected: ask again
-    }
-    return approvals_.request(orderId) ? OrderResult::Success : OrderResult::SaveFailed;
+    if (!order)
+        return OrderResult::OrderNotFound;
+
+    if (order->getOrderStatus() == OrderStatus::Archived)
+        return OrderResult::OrderArchived;
+
+    if (order->getOrderStatus() != OrderStatus::Paid)
+        return OrderResult::ApprovalNotNeeded;
+
+    if (!isWithinEditPeriod(*order))
+        return OrderResult::EditPeriodExpired;
+
+    // Approval is no longer required.
+    return OrderResult::Success;
 }
 
 OrderResult OrderEditService::approveOrderEdit(const std::string& orderId, UserRole role) {
