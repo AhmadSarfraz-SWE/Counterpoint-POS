@@ -11,6 +11,9 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets Multimedia MultimediaWidgets PrintS
 # Product module (member 1) - plain C++, no Qt
 # ---------------------------------------------------------------------------
 add_library(ProductModule STATIC
+    src/Category.cpp
+    src/CategoryFileHandler.cpp
+    src/CategoryManager.cpp
     src/Product.h
     src/Product.cpp
     src/ProductFileHandler.h
